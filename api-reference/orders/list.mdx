@@ -1,0 +1,205 @@
+---
+title: "Lister les commandes"
+description: "Récupère la liste paginée des commandes du compte client lié à votre clé API, avec filtres optionnels par statut et période."
+---
+
+```http
+GET /api/public/orders
+```
+
+Retourne vos commandes triées par `createdAt` décroissant. La pagination utilise `limit` + `offset`. Le scope client est appliqué côté serveur — vous ne pouvez voir que vos propres commandes.
+
+## Authentification
+
+En-tête `X-API-Key` requis. Voir [Authentification](/authentication).
+
+## Paramètres de requête (query string)
+
+| Paramètre | Type | Requis | Description |
+| --- | --- | --- | --- |
+| `deliveryStatusId` | `integer` ≥ 1 | ❌ | Filtre sur un identifiant de statut de livraison précis. Pour récupérer les identifiants disponibles, contactez [admin@optigo.ma](mailto:admin@optigo.ma) — la liste des statuts est seedée et stable, mais leurs identifiants sont propres à chaque instance. |
+| `createdFrom` | `string` (ISO 8601) | ❌ | Borne inférieure (inclusive) sur `createdAt`. |
+| `createdTo` | `string` (ISO 8601) | ❌ | Borne supérieure (inclusive) sur `createdAt`. |
+| `limit` | `integer` (1-200) | ❌ | Nombre maximum de commandes par page. Défaut `50`. |
+| `offset` | `integer` ≥ 0 | ❌ | Décalage pour la pagination. Défaut `0`. |
+
+<Note>
+  Le paramètre `customerId` est **volontairement absent** de cet endpoint. Le compte est fixé par votre clé API ; toute tentative de filtrer par un autre `customerId` est ignorée silencieusement (et le scope serveur garantit que la réponse ne sortira jamais de votre périmètre).
+</Note>
+
+## Exemples — requête
+
+<CodeGroup>
+```bash cURL
+curl -G https://app.optigo.ma/api/public/orders \
+  -H "X-API-Key: $OPTIGO_API_KEY" \
+  --data-urlencode "createdFrom=2026-04-01T00:00:00Z" \
+  --data-urlencode "createdTo=2026-04-30T23:59:59Z" \
+  --data-urlencode "limit=100" \
+  --data-urlencode "offset=0"
+```
+
+```javascript JavaScript
+const params = new URLSearchParams({
+  createdFrom: '2026-04-01T00:00:00Z',
+  createdTo: '2026-04-30T23:59:59Z',
+  limit: '100',
+  offset: '0',
+});
+
+const response = await fetch(`https://app.optigo.ma/api/public/orders?${params}`, {
+  headers: { 'X-API-Key': process.env.OPTIGO_API_KEY },
+});
+
+if (!response.ok) {
+  const err = await response.json();
+  throw new Error(`Optigo ${response.status}: ${JSON.stringify(err.message)}`);
+}
+
+const { data, total, limit, offset } = await response.json();
+console.log(`Page ${offset / limit + 1} — ${data.length} sur ${total} commandes`);
+```
+
+```php PHP
+<?php
+$query = http_build_query([
+    'createdFrom' => '2026-04-01T00:00:00Z',
+    'createdTo'   => '2026-04-30T23:59:59Z',
+    'limit'       => 100,
+    'offset'      => 0,
+]);
+
+$ch = curl_init("https://app.optigo.ma/api/public/orders?$query");
+curl_setopt_array($ch, [
+    CURLOPT_RETURNTRANSFER => true,
+    CURLOPT_HTTPHEADER     => ['X-API-Key: ' . getenv('OPTIGO_API_KEY')],
+]);
+$body   = curl_exec($ch);
+$status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+curl_close($ch);
+
+if ($status >= 400) {
+    throw new RuntimeException("Optigo $status: $body");
+}
+$page = json_decode($body, true);
+printf("%d commandes sur %d total\n", count($page['data']), $page['total']);
+```
+</CodeGroup>
+
+## Réponse — `200 OK`
+
+| Champ | Type | Description |
+| --- | --- | --- |
+| `data` | `OrderListItem[]` | Tableau des commandes de la page. Voir le schéma ci-dessous. |
+| `total` | `number` | Nombre total de commandes correspondant aux filtres (toutes pages confondues). |
+| `limit` | `number` | Le `limit` effectivement appliqué (utile si vous n'avez rien fourni — Optigo a alors utilisé `50`). |
+| `offset` | `number` | Le `offset` effectivement appliqué. |
+
+### Schéma `OrderListItem`
+
+Chaque entrée de `data[]` contient les champs suivants. Comparée à la réponse de [`POST /api/public/orders`](/api-reference/orders/create) ou [`GET /api/public/orders/{tracking_id}`](/api-reference/orders/get-by-tracking), cette vue **omet** `statusHistory`, `linkedBL`, `linkedBS`, `linkedCustomerInvoice`, et `linkedLivreurInvoice` — utilisez l'endpoint de détail si vous en avez besoin.
+
+| Champ | Type | Description |
+| --- | --- | --- |
+| `id` | `number` | Identifiant interne de la commande. |
+| `trackingId` | `string` | Tracking_id public. |
+| `recipientName` / `recipientPhone` / `recipientAddress` | `string` | Données du destinataire. |
+| `codAmount` | `number` | Montant COD en MAD. |
+| `isPrepaid` | `boolean` | Indique une commande prépayée. |
+| `scheduledDate` | `string \| null` (ISO 8601) | Date planifiée (statut « Reporté »). |
+| `expeditionDate` | `string \| null` | Date d'expédition réelle. |
+| `noReplyAttempts` | `number` | Tentatives en statut « Pas de réponse ». |
+| `mainStatusCategory` | `string` | `PENDING` / `IN_PROGRESS` / `DELIVERED` / `FAILED`. |
+| `clientInvoicingStatus` / `livreurInvoicingStatus` | `string` | États de facturation côté marchand / livreur. |
+| `clientNote` / `deliveryNote` | `string \| null` | Notes internes. |
+| `items[]` | `array` | Lignes de produit (vide pour les comptes `hasStock = false`). |
+| `natureProduit` | `string \| null` | Description libre de la marchandise. |
+| `isDamaged` | `boolean` | Marqueur retour endommagé. |
+| `customer` | `{ id, storeName, storeSlug, clientName }` | Référence à votre fiche client. |
+| `city` | `{ id, name }` | Ville de livraison. |
+| `deliveryStatus` | `{ id, name, category }` | Statut de livraison courant. |
+| `returnStatus` | `{ id, name } \| null` | Statut retour si la commande est dans le flux retour. |
+| `livreur` | `{ id, code } \| null` | Livreur assigné. |
+| `livreurFeeSnapshot` / `clientFeeSnapshot` | `number \| null` | Tarifs figés à la création. |
+| `historyCount` | `number` | Nombre d'entrées dans l'historique. |
+| `createdAt` / `updatedAt` | `string` (ISO 8601) | Horodatages serveur. |
+
+### Exemple de réponse
+
+```json
+{
+  "data": [
+    {
+      "id": 4287,
+      "trackingId": "DLV-2026-05-0001",
+      "recipientName": "Fatima Zahra",
+      "recipientPhone": "0644556677",
+      "recipientAddress": "23 Avenue Mohammed V, Rabat",
+      "codAmount": 250,
+      "isPrepaid": false,
+      "scheduledDate": null,
+      "expeditionDate": null,
+      "noReplyAttempts": 0,
+      "mainStatusCategory": "PENDING",
+      "clientInvoicingStatus": "non_facture",
+      "livreurInvoicingStatus": "non_facture",
+      "clientNote": "Appeler avant livraison",
+      "deliveryNote": null,
+      "items": [
+        { "id": 9001, "productId": 0, "name": "T-shirt noir XL", "sku": null, "quantity": 1, "productNameSnapshot": "T-shirt noir XL" }
+      ],
+      "natureProduit": null,
+      "isDamaged": false,
+      "customer": { "id": 12, "storeName": "Boutique Hassan", "storeSlug": "boutique-hassan", "clientName": "Karim Hassan" },
+      "city": { "id": 1, "name": "Rabat" },
+      "deliveryStatus": {
+        "id": 1, "name": "Nouveau",
+        "category": { "id": 1, "code": "PENDING", "label": "En attente" }
+      },
+      "returnStatus": null,
+      "livreur": { "id": 5, "code": "RBT" },
+      "livreurFeeSnapshot": 18,
+      "clientFeeSnapshot": 25,
+      "historyCount": 1,
+      "createdAt": "2026-05-01T14:30:00.123Z",
+      "updatedAt": "2026-05-01T14:30:00.123Z"
+    }
+  ],
+  "total": 412,
+  "limit": 100,
+  "offset": 0
+}
+```
+
+## Codes d'erreur
+
+| Code | Cause |
+| --- | --- |
+| `400` | Paramètres invalides (date qui n'est pas en ISO 8601, `limit` hors plage, `offset` négatif). Voir [Erreurs](/errors). |
+| `401` | Clé API manquante / invalide / révoquée. |
+| `429` | Quota dépassé. Voir [Limites de débit](/rate-limits). |
+
+## Pagination
+
+`total` indique le nombre total de commandes correspondant aux filtres ; `limit` et `offset` sont ceux que vous avez fournis (ou les défauts). Pour parcourir toutes les pages, incrémentez `offset` de la valeur de `limit` jusqu'à ce que `data` soit vide ou que `offset >= total`.
+
+```javascript
+async function* listAllOrders(filters) {
+  const limit = 200;
+  let offset = 0;
+  while (true) {
+    const params = new URLSearchParams({ ...filters, limit, offset });
+    const res = await fetch(`https://app.optigo.ma/api/public/orders?${params}`, {
+      headers: { 'X-API-Key': process.env.OPTIGO_API_KEY },
+    });
+    const { data, total } = await res.json();
+    for (const order of data) yield order;
+    offset += data.length;
+    if (offset >= total || data.length === 0) break;
+  }
+}
+```
+
+<Note>
+  Lors d'une pagination longue, surveillez les en-têtes `X-RateLimit-*`. Avec `limit = 200`, 100 pages représentent 100 requêtes — soit votre quota d'une minute. Espacez les requêtes pour éviter un 429 en milieu de pagination.
+</Note>

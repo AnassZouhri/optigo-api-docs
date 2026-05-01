@@ -1,0 +1,192 @@
+---
+title: "Webhooks"
+description: "Recevez une notification HTTP signée à chaque changement de statut d'une de vos commandes."
+---
+
+## Vue d'ensemble
+
+Optigo peut notifier votre serveur à chaque transition de statut d'une commande, sans que vous ayez à interroger l'API par polling. Une seule configuration webhook par compte client est supportée — elle reçoit tous les événements activés.
+
+Les livraisons sont signées par HMAC-SHA256, retentées 4 fois sur échec, et tirées en *fire-and-forget* : un échec de livraison n'annule jamais l'opération métier qui l'a déclenchée.
+
+## Configurer un webhook
+
+<Note>
+  La configuration webhook est administrée par l'équipe Optigo — il n'existe pas d'endpoint en libre-service sous `/api/public/`. Pour activer un webhook, contactez [admin@optigo.ma](mailto:admin@optigo.ma) avec :
+
+  - L'URL HTTPS (de préférence) où vous souhaitez recevoir les événements.
+  - **Un secret partagé** de 16 à 256 caractères que vous générez de votre côté. Ce secret sert à signer chaque payload — gardez-le confidentiel.
+  - La liste des types d'événements à activer (voir ci-dessous).
+</Note>
+
+<Warning>
+  Le secret est **obligatoire** et est stocké tel que vous le fournissez (pas de génération automatique côté Optigo). Choisissez une chaîne aléatoire de 32 octets minimum, idéalement générée par votre système de gestion de secrets.
+
+  Exemple de génération sûre :
+
+  ```bash
+  openssl rand -hex 32
+  ```
+</Warning>
+
+Une seule configuration webhook par client est autorisée. Re-soumettre une configuration met à jour la précédente (URL, secret, événements, état actif/inactif).
+
+## Événements disponibles
+
+| Nom (envoyé dans le payload) | Identifiant interne | Quand il se déclenche |
+| --- | --- | --- |
+| `order.status.changed` | `order_status_changed` | À chaque transition du `deliveryStatus` d'une de vos commandes — création, expédition, tentative de livraison, livraison, échec, etc. |
+| `order.return_status.changed` | `return_status_changed` | À chaque transition du `returnStatus` après un échec de livraison — mise en transit retour, réception entrepôt, restock, etc. |
+
+L'identifiant interne (snake_case) est ce que vous indiquez à l'équipe Optigo lors de la configuration. Le nom envoyé dans le payload (dotted) est ce que vous parsez côté récepteur.
+
+## Format du payload
+
+Chaque livraison est un `POST` avec `Content-Type: application/json` et un corps de la forme :
+
+```json
+{
+  "event": "order.status.changed",
+  "timestamp": "2026-05-01T14:32:00.123Z",
+  "data": {
+    "order_id": 4287,
+    "tracking_id": "DLV-2026-04-0001",
+    "old_status": "En préparation",
+    "new_status": "Expédié"
+  }
+}
+```
+
+| Champ | Type | Description |
+| --- | --- | --- |
+| `event` | `string` | Le nom de l'événement (`order.status.changed` ou `order.return_status.changed`). |
+| `timestamp` | `string` (ISO 8601, UTC) | Date/heure côté Optigo au moment où l'événement a été émis. |
+| `data.order_id` | `number` | Identifiant interne de la commande. |
+| `data.tracking_id` | `string` | Tracking_id public de la commande. |
+| `data.old_status` | `string \| null` | Statut précédent. **Null** sur la première transition (création de la commande). |
+| `data.new_status` | `string` | Nouveau statut, sous sa forme française complète (ex. `Expédié`, `Livré`, `Refusé`). |
+
+## En-têtes HTTP
+
+Chaque livraison inclut :
+
+```http
+POST /your-webhook-endpoint HTTP/1.1
+Host: your-domain.com
+Content-Type: application/json
+User-Agent: delivery-app-webhooks/1.0
+X-Webhook-Signature: sha256=<hex>
+```
+
+| En-tête | Description |
+| --- | --- |
+| `Content-Type` | Toujours `application/json`. |
+| `User-Agent` | Toujours `delivery-app-webhooks/1.0`. Utile pour filtrer les requêtes Optigo dans vos logs. |
+| `X-Webhook-Signature` | Signature HMAC-SHA256 du corps brut (voir ci-dessous). |
+
+## Vérification de la signature
+
+Avant de traiter un payload, **vérifiez systématiquement** que la signature correspond au corps reçu et au secret partagé.
+
+L'algorithme :
+
+1. Récupérez le corps **brut** de la requête (sans re-sérialisation).
+2. Calculez `HMAC-SHA256(secret, body)` et encodez en hexadécimal.
+3. Préfixez avec `sha256=`.
+4. Comparez avec l'en-tête `X-Webhook-Signature` en **temps constant** (ne comparez pas avec `==` standard).
+
+<CodeGroup>
+```javascript Node.js
+import crypto from 'node:crypto';
+
+function verifyWebhook(rawBody, signatureHeader, secret) {
+  const expected = 'sha256=' + crypto
+    .createHmac('sha256', secret)
+    .update(rawBody)
+    .digest('hex');
+
+  const a = Buffer.from(expected);
+  const b = Buffer.from(signatureHeader || '');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+// Express : utilisez `express.raw({ type: 'application/json' })` pour
+// que `req.body` reste un Buffer, sinon la signature ne matchera pas.
+app.post('/webhooks/optigo', express.raw({ type: 'application/json' }), (req, res) => {
+  const ok = verifyWebhook(req.body, req.header('X-Webhook-Signature'), process.env.OPTIGO_WEBHOOK_SECRET);
+  if (!ok) return res.status(401).send('invalid signature');
+
+  const event = JSON.parse(req.body.toString('utf8'));
+  // ... traitement métier
+  res.status(200).send('ok');
+});
+```
+
+```php PHP
+<?php
+function verify_webhook(string $rawBody, ?string $signatureHeader, string $secret): bool {
+    if ($signatureHeader === null) return false;
+    $expected = 'sha256=' . hash_hmac('sha256', $rawBody, $secret);
+    return hash_equals($expected, $signatureHeader);
+}
+
+// Lire le corps brut avant tout autre traitement.
+$rawBody = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_WEBHOOK_SIGNATURE'] ?? null;
+$secret = getenv('OPTIGO_WEBHOOK_SECRET');
+
+if (!verify_webhook($rawBody, $signature, $secret)) {
+    http_response_code(401);
+    echo 'invalid signature';
+    exit;
+}
+
+$event = json_decode($rawBody, true);
+// ... traitement métier
+http_response_code(200);
+echo 'ok';
+```
+</CodeGroup>
+
+<Warning>
+  Si vous comparez la signature avec `===` (PHP) ou `==` (Node), vous exposez un canal latéral temporel qui permet à un attaquant de deviner la signature octet par octet. Utilisez toujours `hash_equals` (PHP) ou `crypto.timingSafeEqual` (Node).
+</Warning>
+
+## Politique de retry
+
+Si votre endpoint répond autre chose qu'un statut HTTP **2xx**, ou si la requête excède **10 secondes**, Optigo retentera la livraison.
+
+| Tentative | Délai après l'échec précédent |
+| --- | --- |
+| 1 (initiale) | — |
+| 2 | 1 seconde |
+| 3 | 5 secondes |
+| 4 | 25 secondes |
+
+Soit **4 tentatives au total**. Au-delà, l'événement est considéré comme perdu et n'est pas remis en file d'attente.
+
+<Note>
+  La file de retry est en mémoire — un redémarrage du serveur Optigo entre la 2ème et la 4ème tentative peut perdre l'événement. Pour les intégrations critiques, prévoyez une réconciliation périodique en interrogeant `GET /api/public/orders` plutôt que de dépendre uniquement des webhooks.
+</Note>
+
+## Sémantique fire-and-forget
+
+L'envoi du webhook est découplé de l'opération métier qui le déclenche : si Optigo n'arrive pas à joindre votre endpoint, **la commande n'est pas annulée pour autant**. Conséquence : si votre serveur tombe pendant 30 minutes, vous perdrez les événements de cette fenêtre. Combinez webhooks et lectures périodiques pour les intégrations qui demandent une garantie de cohérence.
+
+## Bonnes pratiques
+
+<Steps>
+  <Step title="Répondre rapidement">
+    Validez la signature et acquittez (`HTTP 200`) immédiatement. Si le traitement métier prend du temps, mettez l'événement en file (Redis, SQS, base) et traitez-le hors du handler HTTP. Vous avez 10 secondes maximum.
+  </Step>
+  <Step title="Idempotence">
+    Concevez votre handler pour qu'un même événement reçu deux fois produise le même résultat. Optigo peut retenter — votre logique métier doit tolérer les doublons. Le couple `(event, data.order_id, data.new_status, timestamp)` constitue une clé d'idempotence pratique.
+  </Step>
+  <Step title="HTTPS de préférence">
+    HTTPS est fortement recommandé. HTTP est techniquement accepté mais expose la signature et le payload aux interceptions sur le réseau.
+  </Step>
+  <Step title="Roder la rotation du secret">
+    En cas de fuite suspectée, contactez [admin@optigo.ma](mailto:admin@optigo.ma) avec le nouveau secret. Il sera remplacé immédiatement et toutes les livraisons suivantes utiliseront le nouveau.
+  </Step>
+</Steps>

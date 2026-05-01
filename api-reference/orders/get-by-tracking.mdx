@@ -1,0 +1,200 @@
+---
+title: "Récupérer par tracking_id"
+description: "Retourne le détail complet d'une commande, y compris l'historique de tous ses changements de statut."
+---
+
+```http
+GET /api/public/orders/{tracking_id}
+```
+
+Identique à [`POST /api/public/orders`](/api-reference/orders/create) en termes de schéma de réponse, **plus** un tableau `statusHistory[]` qui retrace toutes les transitions de la commande depuis sa création.
+
+## Authentification
+
+En-tête `X-API-Key` requis. Voir [Authentification](/authentication).
+
+## Paramètre de chemin
+
+| Paramètre | Type | Requis | Description |
+| --- | --- | --- | --- |
+| `tracking_id` | `string` | ✅ | Le tracking_id de la commande (celui que vous avez fourni à la création, ou celui auto-généré préfixé `DLV-`). |
+
+## Exemples — requête
+
+<CodeGroup>
+```bash cURL
+curl https://app.optigo.ma/api/public/orders/DLV-2026-05-0001 \
+  -H "X-API-Key: $OPTIGO_API_KEY"
+```
+
+```javascript JavaScript
+const trackingId = 'DLV-2026-05-0001';
+const response = await fetch(
+  `https://app.optigo.ma/api/public/orders/${encodeURIComponent(trackingId)}`,
+  { headers: { 'X-API-Key': process.env.OPTIGO_API_KEY } },
+);
+
+if (response.status === 404) {
+  // Le tracking_id n'existe pas, OU il appartient à un autre marchand.
+  // Les deux cas sont indiscernables — voir la note plus bas.
+  return null;
+}
+if (!response.ok) {
+  const err = await response.json();
+  throw new Error(`Optigo ${response.status}: ${JSON.stringify(err.message)}`);
+}
+
+const order = await response.json();
+console.log('Statut:', order.deliveryStatus.name);
+console.log('Historique:', order.statusHistory.length, 'transitions');
+```
+
+```php PHP
+<?php
+$trackingId = 'DLV-2026-05-0001';
+$ch = curl_init('https://app.optigo.ma/api/public/orders/' . rawurlencode($trackingId));
+curl_setopt_array($ch, [
+    CURLOPT_RETURNTRANSFER => true,
+    CURLOPT_HTTPHEADER     => ['X-API-Key: ' . getenv('OPTIGO_API_KEY')],
+]);
+$body   = curl_exec($ch);
+$status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+curl_close($ch);
+
+if ($status === 404) {
+    return null; // Inconnu OU appartient à un autre marchand — voir la note plus bas.
+}
+if ($status >= 400) {
+    throw new RuntimeException("Optigo $status: $body");
+}
+$order = json_decode($body, true);
+echo $order['deliveryStatus']['name'];
+```
+</CodeGroup>
+
+## Réponse — `200 OK`
+
+Tous les champs renvoyés par [`POST /api/public/orders`](/api-reference/orders/create#réponse--201-created), **plus** :
+
+| Champ | Type | Description |
+| --- | --- | --- |
+| `statusHistory[]` | `OrderStatusHistoryEntry[]` | Historique complet des transitions, du plus ancien au plus récent. La première entrée est toujours la transition système `null → Nouveau`. |
+| `linkedBL` | `{ id, noteNumber } \| null` | Bon de livraison rattaché. |
+| `linkedBS` | `{ id, numero } \| null` | Bon de sortie rattaché. |
+| `linkedCustomerInvoice` | `{ id, invoiceNumber, status } \| null` | Facture marchand rattachée. |
+| `linkedLivreurInvoice` | `{ id, invoiceNumber, status } \| null` | Facture livreur rattachée. |
+
+### Schéma `OrderStatusHistoryEntry`
+
+| Champ | Type | Description |
+| --- | --- | --- |
+| `id` | `number` | Identifiant interne de l'entrée. |
+| `changeType` | `string` | Type de transition (`INITIAL`, `STATUS_CHANGE`, `RETURN_STATUS_CHANGE`, etc.). |
+| `from` | `{ id, name } \| null` | Statut précédent (`null` pour la transition initiale). |
+| `to` | `{ id, name } \| null` | Nouveau statut. |
+| `note` | `string \| null` | Note libre attachée à la transition. |
+| `oldValue` / `newValue` | `string \| null` | Représentation textuelle des deux statuts (utile pour les transitions de `returnStatus` qui ne sont pas modélisées par `from`/`to`). |
+| `changedBy` | `{ id, email, fullName } \| null` | Utilisateur Optigo qui a déclenché la transition (`null` pour les transitions système). |
+| `createdAt` | `string` (ISO 8601) | Horodatage. |
+| `triggeredBySystem` | `boolean` | `true` si la transition a été émise automatiquement (création, retry, scanner, etc.). |
+| `adminOverride` | `boolean` | `true` si un admin a forcé la transition en contournant la machine à états. |
+
+<Note>
+  La réponse inclut votre référence client (`customer`) et les *fee snapshots* (`clientFeeSnapshot`, `livreurFeeSnapshot`) capturés à la création. Ces valeurs reflètent les conditions commerciales en vigueur sur votre compte à l'instant de la création — elles n'évoluent pas si vos tarifs changent ultérieurement.
+</Note>
+
+### Exemple de réponse
+
+```json
+{
+  "id": 4287,
+  "trackingId": "DLV-2026-05-0001",
+  "recipientName": "Fatima Zahra",
+  "recipientPhone": "0644556677",
+  "recipientAddress": "23 Avenue Mohammed V, Rabat",
+  "codAmount": 250,
+  "isPrepaid": false,
+  "scheduledDate": null,
+  "expeditionDate": "2026-05-02T08:15:00.000Z",
+  "noReplyAttempts": 0,
+  "mainStatusCategory": "IN_PROGRESS",
+  "clientInvoicingStatus": "non_facture",
+  "livreurInvoicingStatus": "non_facture",
+  "clientNote": "Appeler avant livraison",
+  "deliveryNote": null,
+  "items": [
+    { "id": 9001, "productId": 0, "name": "T-shirt noir XL", "sku": null, "quantity": 1, "productNameSnapshot": "T-shirt noir XL" }
+  ],
+  "natureProduit": null,
+  "isDamaged": false,
+  "customer": { "id": 12, "storeName": "Boutique Hassan", "storeSlug": "boutique-hassan", "clientName": "Karim Hassan" },
+  "city": { "id": 1, "name": "Rabat" },
+  "deliveryStatus": {
+    "id": 7,
+    "name": "Mise en distribution",
+    "category": { "id": 2, "code": "IN_PROGRESS", "label": "En cours" }
+  },
+  "returnStatus": null,
+  "livreur": { "id": 5, "code": "RBT" },
+  "livreurFeeSnapshot": 18,
+  "clientFeeSnapshot": 25,
+  "historyCount": 3,
+  "createdAt": "2026-05-01T14:30:00.123Z",
+  "updatedAt": "2026-05-02T08:15:00.000Z",
+  "statusHistory": [
+    {
+      "id": 17501, "changeType": "INITIAL",
+      "from": null, "to": { "id": 1, "name": "Nouveau" },
+      "note": null, "oldValue": null, "newValue": "Nouveau",
+      "changedBy": null, "createdAt": "2026-05-01T14:30:00.123Z",
+      "triggeredBySystem": true, "adminOverride": false
+    },
+    {
+      "id": 17502, "changeType": "STATUS_CHANGE",
+      "from": { "id": 1, "name": "Nouveau" }, "to": { "id": 6, "name": "Expédié" },
+      "note": null, "oldValue": "Nouveau", "newValue": "Expédié",
+      "changedBy": { "id": 88, "email": "ops@optigo.ma", "fullName": "Salma O." },
+      "createdAt": "2026-05-02T08:00:00.000Z",
+      "triggeredBySystem": false, "adminOverride": false
+    },
+    {
+      "id": 17503, "changeType": "STATUS_CHANGE",
+      "from": { "id": 6, "name": "Expédié" }, "to": { "id": 7, "name": "Mise en distribution" },
+      "note": null, "oldValue": "Expédié", "newValue": "Mise en distribution",
+      "changedBy": null, "createdAt": "2026-05-02T08:15:00.000Z",
+      "triggeredBySystem": true, "adminOverride": false
+    }
+  ],
+  "linkedBL": { "id": 230, "noteNumber": "BL-2026-05-0044" },
+  "linkedBS": null,
+  "linkedCustomerInvoice": null,
+  "linkedLivreurInvoice": null
+}
+```
+
+## Codes d'erreur
+
+| Code | Cause |
+| --- | --- |
+| `401` | Clé API manquante / invalide / révoquée. |
+| `404` | Tracking_id introuvable, **OU** tracking_id appartenant à un autre marchand. Voir la note ci-dessous. |
+| `429` | Quota dépassé. Voir [Limites de débit](/rate-limits). |
+
+## Isolation tenant : 404 dans les deux cas
+
+<Warning>
+  Optigo renvoie **404 dans les deux scénarios suivants** — par conception :
+
+  1. Le tracking_id n'existe nulle part dans la base.
+  2. Le tracking_id existe, mais il appartient à un autre marchand.
+
+  C'est une protection contre l'**énumération** : un attaquant disposant d'une clé API valide ne peut pas distinguer "ce tracking_id n'existe pas" de "ce tracking_id existe mais ce n'est pas le mien". Le code de statut HTTP est identique ; le contenu du message peut différer légèrement, mais c'est un détail intentionnellement opaque — ne construisez pas de logique applicative sur le texte.
+
+  Côté client : traitez tout 404 comme "cette commande n'est pas accessible avec votre clé API". N'essayez pas de deviner laquelle des deux causes s'applique.
+</Warning>
+
+## Notes
+
+- **Historique complet.** `statusHistory[]` contient toutes les transitions depuis la création, sans pagination ni troncature. Pour une commande très ancienne avec beaucoup de tentatives de livraison, ce tableau peut être long.
+- **Tracking_id sensible à la casse ?** Non — le `trackingId` est stocké tel que vous l'avez fourni (ou tel que généré par Optigo). La recherche est exacte.
+- **Webhooks vs polling.** Pour suivre l'évolution d'une commande en temps réel, configurez un [webhook](/webhooks) plutôt que d'interroger cet endpoint en boucle. Cet endpoint reste utile pour la réconciliation périodique ou la consultation à la demande.

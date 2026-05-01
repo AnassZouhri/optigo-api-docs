@@ -1,0 +1,85 @@
+{
+  "$schema": "https://mintlify.com/docs.json",
+  "theme": "mint",
+  "name": "Optigo API",
+  "description": "API publique d'Optigo pour intégrer la livraison e-commerce marocaine.",
+  "colors": {
+    "primary": "#0F172A",
+    "light": "#475569",
+    "dark": "#0B1220"
+  },
+  "favicon": "/favicon.svg",
+  "logo": {
+    "light": "/logo/light.svg",
+    "dark": "/logo/dark.svg"
+  },
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Démarrage",
+            "pages": [
+              "introduction",
+              "authentication",
+              "rate-limits",
+              "errors"
+            ]
+          },
+          {
+            "group": "Webhooks",
+            "pages": [
+              "webhooks"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "Référence API",
+        "groups": [
+          {
+            "group": "Commandes",
+            "pages": [
+              "api-reference/orders/create",
+              "api-reference/orders/list",
+              "api-reference/orders/get-by-tracking"
+            ]
+          }
+        ]
+      }
+    ],
+    "global": {
+      "anchors": [
+        {
+          "anchor": "Site Optigo",
+          "href": "https://optigo.ma",
+          "icon": "globe"
+        },
+        {
+          "anchor": "GitHub",
+          "href": "https://github.com/optigo",
+          "icon": "github"
+        }
+      ]
+    }
+  },
+  "navbar": {
+    "links": [
+      {
+        "label": "Support",
+        "href": "mailto:admin@optigo.ma"
+      }
+    ],
+    "primary": {
+      "type": "button",
+      "label": "Demander une clé API",
+      "href": "mailto:admin@optigo.ma?subject=Demande%20de%20cl%C3%A9%20API"
+    }
+  },
+  "footer": {
+    "socials": {
+      "website": "https://optigo.ma"
+    }
+  }
+}

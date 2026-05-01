@@ -1,0 +1,113 @@
+---
+title: "Erreurs"
+description: "Format des réponses d'erreur, table des codes HTTP, et messages courants."
+---
+
+## Format standard
+
+Toutes les erreurs de l'API publique suivent le format de NestJS :
+
+```json
+{
+  "statusCode": 400,
+  "message": "L'adresse de livraison est requise",
+  "error": "Bad Request"
+}
+```
+
+| Champ | Type | Description |
+| --- | --- | --- |
+| `statusCode` | `number` | Le code HTTP, identique au code de statut de la réponse. |
+| `message` | `string \| string[]` | Le message en français. C'est un **tableau** lorsque la validation échoue sur plusieurs champs simultanément. |
+| `error` | `string` | Le nom standard de l'erreur HTTP (`Bad Request`, `Unauthorized`, etc.). |
+
+### Exemple multi-champs
+
+Quand la validation rejette plusieurs champs d'un coup, `message` devient un tableau :
+
+```json
+{
+  "statusCode": 400,
+  "message": [
+    "Le numéro de téléphone doit être au format 0XXXXXXXXX",
+    "L'adresse de livraison doit contenir entre 5 et 255 caractères"
+  ],
+  "error": "Bad Request"
+}
+```
+
+## Table des codes HTTP
+
+| Code | Sens | Quand vous le rencontrez |
+| --- | --- | --- |
+| `400` | `Bad Request` | Validation échouée sur le corps ou les query params (champ manquant, format invalide, valeur hors plage). |
+| `401` | `Unauthorized` | Clé API manquante, invalide, révoquée, ou compte désactivé. Voir [Authentification](/authentication). |
+| `403` | `Forbidden` | Action non autorisée pour le rôle de la clé. **Pratiquement jamais rencontré sur l'API publique** — les vérifications d'isolation tenant renvoient désormais 404 au lieu de 403 (voir 404 ci-dessous). |
+| `404` | `Not Found` | Ressource introuvable, OU ressource appartenant à un autre marchand (les deux cas sont indiscernables — c'est intentionnel). |
+| `409` | `Conflict` | Collision sur un identifiant unique fourni — typiquement `tracking_id` lors de la création d'une commande. |
+| `429` | `Too Many Requests` | Limite de débit atteinte (100 req/min). Voir [Limites de débit](/rate-limits). |
+| `500` | `Internal Server Error` | Erreur côté Optigo. Réessayez avec un backoff exponentiel ; si elle persiste, contactez [admin@optigo.ma](mailto:admin@optigo.ma). |
+
+<Note>
+  Le code **422 Unprocessable Entity** n'est pas utilisé par l'API publique. Toutes les erreurs de validation au niveau du DTO renvoient `400 Bad Request`.
+</Note>
+
+## Isolation tenant : pourquoi 404 et pas 403 ?
+
+Quand vous interrogez une commande qui existe mais appartient à un autre marchand, Optigo renvoie **404 Not Found** — pas 403 Forbidden. C'est une protection contre l'**énumération** : un attaquant disposant d'une clé API valide ne peut pas distinguer "ce tracking_id n'existe pas" de "ce tracking_id existe mais n'est pas le mien".
+
+Concrètement :
+
+- `GET /api/public/orders/DLV-DOES-NOT-EXIST` → 404 (corps : `Commande introuvable pour le tracking_id « DLV-DOES-NOT-EXIST »`)
+- `GET /api/public/orders/DLV-BELONGS-TO-COMPETITOR` → 404 (corps : `Order not found`)
+
+Le code de statut est identique. Le contenu du message diffère légèrement entre les deux cas, mais c'est un détail intentionnellement opaque — ne construisez pas de logique applicative dessus.
+
+## Messages courants
+
+Liste non exhaustive des messages d'erreur les plus fréquents lors de l'intégration. Les messages sont en français côté serveur.
+
+### `400 Bad Request` — validation
+
+| Message (FR) | Cause probable |
+| --- | --- |
+| `Le téléphone doit être au format 0XXXXXXXXX (10 chiffres)` | `recipientPhone` ne respecte pas la regex `^0\d{9}$` (10 chiffres, préfixe `0`). |
+| `L'adresse du destinataire doit contenir entre 5 et 500 caractères` | `recipientAddress` trop court ou trop long. |
+| `Au moins un article est requis` / `Maximum 20 articles par commande` | Tableau `items` vide ou de plus de 20 entrées. |
+| `Ville introuvable (id=N)` | `cityId` ne correspond à aucune ville Optigo. |
+| `La ville sélectionnée est désactivée` | La ville existe mais n'est plus desservie. |
+| `Stock insuffisant pour N article(s)` | Au moins une ligne `items[]` n'a pas assez de stock disponible. La réponse 400 inclut un détail des `shortfalls` indiquant pour chaque produit la quantité demandée et la quantité disponible. Concerne uniquement les comptes `hasStock = true`. |
+
+### `401 Unauthorized`
+
+Voir [Authentification — Échecs d'authentification](/authentication#%C3%A9checs-d-authentification).
+
+### `409 Conflict`
+
+| Message (FR) | Cause probable |
+| --- | --- |
+| `Le tracking_id « X » est déjà utilisé par une autre commande` | Vous avez fourni un `trackingId` dans le corps qui existe déjà. Omettez le champ et laissez Optigo en générer un. |
+
+### `429 Too Many Requests`
+
+Voir [Limites de débit](/rate-limits).
+
+## Bonnes pratiques
+
+<Steps>
+  <Step title="Toujours lire `message`">
+    Le code HTTP indique la **catégorie** de l'erreur ; le champ `message` indique la **cause**. Affichez-le tel quel dans vos logs ou interfaces internes.
+  </Step>
+  <Step title="Gérer `message` comme `string | string[]`">
+    Sur les 400, ne supposez pas que `message` est toujours une chaîne — c'est un tableau dès que la validation échoue sur plusieurs champs. Codez défensivement :
+    ```javascript
+    const lines = Array.isArray(err.message) ? err.message : [err.message];
+    ```
+  </Step>
+  <Step title="Ne pas réessayer les 4xx">
+    Les codes 4xx sont des erreurs client : retenter sans changement renverra la même erreur. Corrigez la requête avant de réessayer.
+  </Step>
+  <Step title="Réessayer les 5xx avec backoff">
+    Pour les 500/502/503/504, utilisez un backoff exponentiel (1s, 2s, 4s, 8s, max 30s) avec jitter. Si l'erreur persiste plus de 5 minutes, alertez votre équipe et contactez [admin@optigo.ma](mailto:admin@optigo.ma).
+  </Step>
+</Steps>

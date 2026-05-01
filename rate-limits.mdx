@@ -1,0 +1,120 @@
+---
+title: "Limites de débit"
+description: "L'API publique applique une limite de 100 requêtes par minute par compte client, en fenêtre glissante."
+---
+
+## Quota
+
+Chaque compte client est limité à **100 requêtes par 60 secondes**, en fenêtre glissante (`sliding window`).
+
+- Le compteur est **par client**, pas par clé ou par IP.
+- La fenêtre glisse en continu : à tout instant, le serveur regarde combien de requêtes vous avez envoyées dans les 60 dernières secondes.
+- La limite s'applique **après** la validation de la clé API. Les requêtes non authentifiées ne consomment pas votre quota.
+
+## En-têtes de réponse
+
+Chaque réponse authentifiée inclut trois en-têtes vous permettant de monitorer votre quota :
+
+| En-tête | Description |
+| --- | --- |
+| `X-RateLimit-Limit` | Le quota total — toujours `100` pour l'API publique. |
+| `X-RateLimit-Remaining` | Le nombre de requêtes restantes dans la fenêtre actuelle. |
+| `X-RateLimit-Reset` | Timestamp Unix (en secondes) auquel la fenêtre se réinitialisera complètement. |
+
+Exemple :
+
+```http
+HTTP/1.1 200 OK
+X-RateLimit-Limit: 100
+X-RateLimit-Remaining: 87
+X-RateLimit-Reset: 1735689600
+Content-Type: application/json
+```
+
+## Comportement en dépassement
+
+Si vous dépassez la limite, l'API renvoie **`429 Too Many Requests`** avec :
+
+- Le corps standard d'erreur (voir [Erreurs](/errors)) :
+
+  ```json
+  {
+    "statusCode": 429,
+    "message": "Limite de 100 requêtes par minute atteinte. Réessayez plus tard.",
+    "error": "Too Many Requests"
+  }
+  ```
+
+- Un en-tête supplémentaire `Retry-After` indiquant le nombre de secondes à attendre avant la prochaine tentative :
+
+  ```http
+  HTTP/1.1 429 Too Many Requests
+  Retry-After: 23
+  X-RateLimit-Limit: 100
+  X-RateLimit-Remaining: 0
+  X-RateLimit-Reset: 1735689623
+  ```
+
+## Stratégie recommandée
+
+<Steps>
+  <Step title="Lire les en-têtes proactivement">
+    Surveillez `X-RateLimit-Remaining` à chaque réponse. Quand vous descendez sous 10, ralentissez avant d'être bloqué.
+  </Step>
+  <Step title="Respecter `Retry-After`">
+    Sur un 429, attendez exactement la durée indiquée avant de retenter. Pas d'exponential backoff — la valeur est précise.
+  </Step>
+  <Step title="Lisser vos pics">
+    Pour des imports en masse, espacez vos appels (1 toutes les 700 ms reste sous le seuil avec une marge confortable). Évitez les rafales de 100 requêtes en parallèle.
+  </Step>
+  <Step title="Paralléliser modérément">
+    100 req/min permet ~1.6 req/s. Une concurrence de 2 à 4 requêtes simultanées est raisonnable pour des appels qui durent 200-300 ms.
+  </Step>
+</Steps>
+
+## Exemple — gestion des en-têtes
+
+<CodeGroup>
+```javascript JavaScript
+const response = await fetch('https://app.optigo.ma/api/public/orders', {
+  headers: { 'X-API-Key': process.env.OPTIGO_API_KEY },
+});
+
+const remaining = Number(response.headers.get('X-RateLimit-Remaining'));
+const resetAt = Number(response.headers.get('X-RateLimit-Reset')) * 1000;
+
+if (response.status === 429) {
+  const retryAfter = Number(response.headers.get('Retry-After')) * 1000;
+  await new Promise((r) => setTimeout(r, retryAfter));
+  // retry...
+} else if (remaining < 10) {
+  console.warn(`Quota faible : ${remaining} restant, reset à ${new Date(resetAt).toISOString()}`);
+}
+```
+
+```php PHP
+$ch = curl_init('https://app.optigo.ma/api/public/orders');
+curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+curl_setopt($ch, CURLOPT_HEADER, true);
+curl_setopt($ch, CURLOPT_HTTPHEADER, ['X-API-Key: ' . getenv('OPTIGO_API_KEY')]);
+$response = curl_exec($ch);
+$headerSize = curl_getinfo($ch, CURLINFO_HEADER_SIZE);
+$status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+$headers = substr($response, 0, $headerSize);
+
+if ($status === 429) {
+  preg_match('/Retry-After:\s*(\d+)/i', $headers, $m);
+  sleep((int) $m[1]);
+  // retry...
+}
+curl_close($ch);
+```
+</CodeGroup>
+
+## Persistance
+
+<Warning>
+  Les compteurs de débit sont stockés **en mémoire dans le processus**. Un redémarrage du serveur Optigo réinitialise tous les compteurs à zéro. C'est le comportement attendu — aucun engagement de durabilité n'est offert sur cet état.
+</Warning>
+
+En pratique cela signifie que si Optigo redémarre pendant que vous étiez à 95/100, vous repartez immédiatement à 0/100. Vous n'avez rien à faire — votre compteur ne sera jamais artificiellement gonflé après un redéploiement.

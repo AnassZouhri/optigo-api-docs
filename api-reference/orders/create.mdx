@@ -1,0 +1,256 @@
+---
+title: "Créer une commande"
+description: "Crée une nouvelle commande de livraison pour le compte client lié à votre clé API."
+---
+
+```http
+POST /api/public/orders
+```
+
+L'appel valide les données, déduit la zone et le livreur depuis la ville fournie, capture les *fee snapshots* du moment, et renvoie la commande créée avec son tracking_id.
+
+## Authentification
+
+En-tête `X-API-Key` requis. Voir [Authentification](/authentication).
+
+## Corps de la requête
+
+`Content-Type: application/json`.
+
+| Champ | Type | Requis | Description |
+| --- | --- | --- | --- |
+| `recipientName` | `string` (2-120) | ✅ | Nom complet du destinataire. |
+| `recipientPhone` | `string` | ✅ | Téléphone marocain au format `0XXXXXXXXX` (10 chiffres, préfixe `0`). |
+| `recipientAddress` | `string` (5-500) | ✅ | Adresse complète de livraison. |
+| `cityId` | `integer` ≥ 1 | ✅ | Identifiant de la ville de destination. La zone et le livreur par défaut sont déduits côté serveur. |
+| `items` | `CreateOrderItemDto[]` (1-20) | ✅ | Lignes de produit. Voir le tableau ci-dessous. |
+| `trackingId` | `string` (3-60) | ❌ | Tracking_id fourni par vous. Doit être globalement unique. Caractères acceptés : `A-Z`, `a-z`, `0-9`, `.`, `-`, `_`. Si omis, Optigo génère un tracking_id préfixé `DLV-`. |
+| `natureProduit` | `string` (1-500) | ❌ | Description libre de la marchandise. Utile pour les comptes sans gestion de stock. |
+| `codAmount` | `number` ≥ 0, max 2 décimales | ❌ | Montant à encaisser à la livraison, en MAD. Défaut `0`. Mettre à `0` (ou `isPrepaid: true`) pour une commande prépayée. |
+| `isPrepaid` | `boolean` | ❌ | `true` si le client a déjà payé. Défaut `false`. |
+| `scheduledDate` | `string` (ISO 8601) | ❌ | Date planifiée de livraison. Facultatif à la création — devient obligatoire uniquement si la commande passe ensuite en statut « Reporté » via le portail. |
+| `clientNote` | `string` (≤2000) | ❌ | Note interne attachée à la commande, visible dans le portail Optigo. |
+| `customerId` | `integer` ≥ 1 | ❌ | **Ignoré pour les appels API publique** — le compte est fixé par la clé API. Si vous le fournissez avec une valeur différente de votre `customerId`, la requête est rejetée en 400 (anti-escalade). |
+
+### `items[]` — schéma d'une ligne
+
+| Champ | Type | Requis | Description |
+| --- | --- | --- | --- |
+| `productId` | `integer` ≥ 1 | conditionnel | Identifiant du produit. **Obligatoire** si votre compte gère son stock chez Optigo (`hasStock = true`). **Ignoré** sinon. |
+| `productNameSnapshot` | `string` (1-200) | conditionnel | Libellé textuel du produit. **Obligatoire** si votre compte ne gère pas le stock chez Optigo (`hasStock = false`). Si `productId` est fourni, ce champ est écrasé par le nom du produit en base. |
+| `quantity` | `integer` ≥ 1 (cap 1000) | ✅ | Quantité pour cette ligne. |
+
+<Note>
+  Vous ne savez pas si votre compte est `hasStock = true` ou `false` ? Demandez à [admin@optigo.ma](mailto:admin@optigo.ma) — c'est un paramètre fixé à l'ouverture du compte. Les comptes `hasStock = true` ont aussi un catalogue de produits dans le portail.
+</Note>
+
+## Exemples — requête
+
+<CodeGroup>
+```bash cURL
+curl -X POST https://app.optigo.ma/api/public/orders \
+  -H "X-API-Key: $OPTIGO_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "recipientName": "Fatima Zahra",
+    "recipientPhone": "0644556677",
+    "recipientAddress": "23 Avenue Mohammed V, Quartier Hassan, Rabat",
+    "cityId": 1,
+    "codAmount": 250.00,
+    "isPrepaid": false,
+    "clientNote": "Appeler avant livraison",
+    "items": [
+      { "productNameSnapshot": "T-shirt noir XL", "quantity": 1 },
+      { "productNameSnapshot": "Casquette rouge", "quantity": 2 }
+    ]
+  }'
+```
+
+```javascript JavaScript
+const response = await fetch('https://app.optigo.ma/api/public/orders', {
+  method: 'POST',
+  headers: {
+    'X-API-Key': process.env.OPTIGO_API_KEY,
+    'Content-Type': 'application/json',
+  },
+  body: JSON.stringify({
+    recipientName: 'Fatima Zahra',
+    recipientPhone: '0644556677',
+    recipientAddress: '23 Avenue Mohammed V, Quartier Hassan, Rabat',
+    cityId: 1,
+    codAmount: 250.0,
+    isPrepaid: false,
+    clientNote: 'Appeler avant livraison',
+    items: [
+      { productNameSnapshot: 'T-shirt noir XL', quantity: 1 },
+      { productNameSnapshot: 'Casquette rouge', quantity: 2 },
+    ],
+  }),
+});
+
+if (!response.ok) {
+  const err = await response.json();
+  throw new Error(`Optigo ${response.status}: ${JSON.stringify(err.message)}`);
+}
+const order = await response.json();
+console.log('Tracking:', order.trackingId);
+```
+
+```php PHP
+<?php
+$payload = [
+    'recipientName'    => 'Fatima Zahra',
+    'recipientPhone'   => '0644556677',
+    'recipientAddress' => '23 Avenue Mohammed V, Quartier Hassan, Rabat',
+    'cityId'           => 1,
+    'codAmount'        => 250.00,
+    'isPrepaid'        => false,
+    'clientNote'       => 'Appeler avant livraison',
+    'items'            => [
+        ['productNameSnapshot' => 'T-shirt noir XL', 'quantity' => 1],
+        ['productNameSnapshot' => 'Casquette rouge', 'quantity' => 2],
+    ],
+];
+
+$ch = curl_init('https://app.optigo.ma/api/public/orders');
+curl_setopt_array($ch, [
+    CURLOPT_RETURNTRANSFER => true,
+    CURLOPT_POST           => true,
+    CURLOPT_POSTFIELDS     => json_encode($payload, JSON_UNESCAPED_UNICODE),
+    CURLOPT_HTTPHEADER     => [
+        'X-API-Key: ' . getenv('OPTIGO_API_KEY'),
+        'Content-Type: application/json',
+    ],
+]);
+$body   = curl_exec($ch);
+$status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+curl_close($ch);
+
+if ($status >= 400) {
+    throw new RuntimeException("Optigo $status: $body");
+}
+$order = json_decode($body, true);
+echo $order['trackingId'];
+```
+</CodeGroup>
+
+## Réponse — `201 Created`
+
+| Champ | Type | Description |
+| --- | --- | --- |
+| `id` | `number` | Identifiant interne de la commande. |
+| `trackingId` | `string` | Tracking_id (celui que vous avez fourni, ou celui auto-généré). |
+| `recipientName` / `recipientPhone` / `recipientAddress` | `string` | Données du destinataire que vous avez envoyées. |
+| `codAmount` | `number` | Montant COD (toujours sérialisé comme nombre, pas string). |
+| `isPrepaid` | `boolean` | Reflet du champ envoyé. |
+| `scheduledDate` | `string \| null` (ISO 8601) | Date planifiée — `null` si non fournie. |
+| `expeditionDate` | `string \| null` | Date d'expédition réelle — `null` à la création. |
+| `noReplyAttempts` | `number` | Compteur de tentatives en statut « Pas de réponse ». `0` à la création. |
+| `mainStatusCategory` | `string` | Catégorie macro : `PENDING`, `IN_PROGRESS`, `DELIVERED`, ou `FAILED`. À la création, toujours `PENDING`. |
+| `clientInvoicingStatus` | `string` | État de facturation côté marchand (ex. `non_facture`). |
+| `livreurInvoicingStatus` | `string` | État de facturation côté livreur. |
+| `clientNote` / `deliveryNote` | `string \| null` | Notes internes. `deliveryNote` est `null` à la création. |
+| `items[]` | `array` | Lignes de produit (vide pour les comptes `hasStock = false`). |
+| `items[].id` | `number` | Identifiant interne de la ligne. |
+| `items[].productId` | `number` | Identifiant du produit (présent uniquement pour `hasStock = true`). |
+| `items[].name` / `items[].sku` | `string \| null` | Nom et SKU du produit en base. |
+| `items[].quantity` | `number` | Quantité commandée. |
+| `items[].productNameSnapshot` | `string` | Libellé figé au moment de la création. |
+| `natureProduit` | `string \| null` | Description libre de la marchandise. |
+| `isDamaged` | `boolean` | `false` à la création. Bascule à `true` lors d'un retour endommagé. |
+| `customer` | `object` | Référence à votre fiche client (voir ci-dessous). |
+| `customer.id` | `number` | Votre `customerId`. |
+| `customer.storeName` / `customer.storeSlug` / `customer.clientName` | `string` | Identité boutique enregistrée chez Optigo. |
+| `city` | `{ id, name }` | Ville de livraison. |
+| `deliveryStatus` | `object` | Statut de livraison courant. À la création, le statut est `Nouveau` (catégorie `PENDING`). |
+| `deliveryStatus.id` / `name` | `number` / `string` | Identifiant et libellé français du statut. |
+| `deliveryStatus.category` | `{ id, code, label }` | `code` ∈ `PENDING` / `IN_PROGRESS` / `DELIVERED` / `FAILED`. |
+| `returnStatus` | `{ id, name } \| null` | `null` tant que la commande n'est pas dans le flux retour. |
+| `livreur` | `{ id, code } \| null` | Livreur assigné. À la création, c'est le livreur par défaut de la zone (`null` si aucun livreur n'est défini pour la zone). |
+| `livreurFeeSnapshot` | `number \| null` | Tarif livreur figé à la création (en MAD). |
+| `clientFeeSnapshot` | `number \| null` | Votre tarif facturé sur cette commande (en MAD). |
+| `historyCount` | `number` | Nombre d'entrées dans `statusHistory`. À la création, `1` (la transition système `null → Nouveau`). |
+| `createdAt` / `updatedAt` | `string` (ISO 8601) | Horodatages serveur. |
+| `statusHistory[]` | `array` | Historique complet des transitions (à la création, contient l'entrée initiale). |
+| `linkedBL` / `linkedBS` | `{ id, ... } \| null` | Bons de livraison / sortie liés. `null` à la création. |
+| `linkedCustomerInvoice` / `linkedLivreurInvoice` | `{ id, invoiceNumber, status } \| null` | Factures liées. `null` à la création. |
+
+<Note>
+  La réponse inclut votre référence client (`customer`) et les *fee snapshots* (`clientFeeSnapshot`, `livreurFeeSnapshot`) capturés au moment de la création. Ces valeurs reflètent les conditions commerciales en vigueur sur votre compte à cet instant — elles n'évoluent pas si vos tarifs changent ultérieurement.
+</Note>
+
+### Exemple de réponse
+
+```json
+{
+  "id": 4287,
+  "trackingId": "DLV-2026-05-0001",
+  "recipientName": "Fatima Zahra",
+  "recipientPhone": "0644556677",
+  "recipientAddress": "23 Avenue Mohammed V, Quartier Hassan, Rabat",
+  "codAmount": 250,
+  "isPrepaid": false,
+  "scheduledDate": null,
+  "expeditionDate": null,
+  "noReplyAttempts": 0,
+  "mainStatusCategory": "PENDING",
+  "clientInvoicingStatus": "non_facture",
+  "livreurInvoicingStatus": "non_facture",
+  "clientNote": "Appeler avant livraison",
+  "deliveryNote": null,
+  "items": [
+    { "id": 9001, "productId": 0, "name": "T-shirt noir XL", "sku": null, "quantity": 1, "productNameSnapshot": "T-shirt noir XL" }
+  ],
+  "natureProduit": null,
+  "isDamaged": false,
+  "customer": { "id": 12, "storeName": "Boutique Hassan", "storeSlug": "boutique-hassan", "clientName": "Karim Hassan" },
+  "city": { "id": 1, "name": "Rabat" },
+  "deliveryStatus": {
+    "id": 1,
+    "name": "Nouveau",
+    "category": { "id": 1, "code": "PENDING", "label": "En attente" }
+  },
+  "returnStatus": null,
+  "livreur": { "id": 5, "code": "RBT" },
+  "livreurFeeSnapshot": 18,
+  "clientFeeSnapshot": 25,
+  "historyCount": 1,
+  "createdAt": "2026-05-01T14:30:00.123Z",
+  "updatedAt": "2026-05-01T14:30:00.123Z",
+  "statusHistory": [
+    {
+      "id": 17501,
+      "changeType": "INITIAL",
+      "from": null,
+      "to": { "id": 1, "name": "Nouveau" },
+      "note": null,
+      "oldValue": null,
+      "newValue": "Nouveau",
+      "changedBy": null,
+      "createdAt": "2026-05-01T14:30:00.123Z",
+      "triggeredBySystem": true,
+      "adminOverride": false
+    }
+  ],
+  "linkedBL": null,
+  "linkedBS": null,
+  "linkedCustomerInvoice": null,
+  "linkedLivreurInvoice": null
+}
+```
+
+## Codes d'erreur
+
+| Code | Cause |
+| --- | --- |
+| `400` | Validation échouée (téléphone hors format, adresse trop courte, ville inconnue, ville désactivée, stock insuffisant pour `hasStock = true`, `productId` manquant ou non rattaché à votre compte, `customerId` fourni qui ne correspond pas au vôtre). Voir [Erreurs](/errors). |
+| `401` | Clé API manquante / invalide / révoquée. |
+| `409` | Le `trackingId` que vous avez fourni est déjà utilisé. Solution : omettez le champ et laissez Optigo générer un tracking_id unique. |
+| `429` | Quota dépassé. Voir [Limites de débit](/rate-limits). |
+
+## Notes
+
+- **Pas de chargement zone/livreur côté client.** La zone et le livreur par défaut sont résolus à partir de `cityId`. Vous ne pouvez pas forcer un livreur particulier via l'API publique.
+- **Statut initial.** La commande est créée en `Nouveau` (catégorie `PENDING`). Pour les comptes `hasStock = true` avec stock disponible, certaines transitions automatiques peuvent suivre — consultez la fiche de la commande via `GET /api/public/orders/{tracking_id}` pour voir l'état réel après création.
+- **Webhooks.** Si vous avez configuré un webhook, l'événement `order.status.changed` est émis pour la transition initiale `null → Nouveau`. Voir [Webhooks](/webhooks).
+- **`scheduledDate` ne déclenche rien à la création.** Le champ est purement informatif jusqu'à ce que la commande passe en statut « Reporté » via le portail.

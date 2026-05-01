@@ -1,0 +1,102 @@
+---
+title: "Authentification"
+description: "Toutes les requêtes vers l'API publique d'Optigo s'authentifient avec une clé API transmise dans l'en-tête X-API-Key."
+---
+
+## En-tête `X-API-Key`
+
+L'API publique utilise une **clé API par compte client**, transmise dans l'en-tête HTTP `X-API-Key` à chaque requête. Aucun jeton OAuth, aucune session JWT, aucun rafraîchissement — juste un secret long-vivant que vous contrôlez.
+
+```bash
+curl https://app.optigo.ma/api/public/orders \
+  -H "X-API-Key: dak_3a5f1e2b8c9d4a7e6f1b2d3c4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f"
+```
+
+<Note>
+  L'en-tête est insensible à la casse côté serveur (`x-api-key` et `X-API-Key` sont acceptés), mais nous recommandons la forme canonique `X-API-Key` pour la lisibilité.
+</Note>
+
+## Format de la clé
+
+Chaque clé suit le format :
+
+```
+dak_<64 caractères hexadécimaux>
+```
+
+Exemple : `dak_3a5f1e2b8c9d4a7e6f1b2d3c4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f`.
+
+- Le préfixe `dak_` est constant et identifie une clé Optigo.
+- Les 64 caractères qui suivent sont 32 octets aléatoires encodés en hexadécimal — soit 256 bits d'entropie.
+- La clé est stockée côté serveur sous forme de **hash SHA-256**. Le secret en clair n'est jamais persisté après sa génération.
+
+## Obtenir une clé
+
+Les clés API sont générées par l'équipe Optigo à votre demande. Contactez [admin@optigo.ma](mailto:admin@optigo.ma) en précisant :
+
+- Le nom de votre boutique tel qu'enregistré chez Optigo.
+- Le nom et l'email de la personne responsable de l'intégration.
+
+Vous recevrez la clé en clair **une seule fois**, par un canal sécurisé (email signé ou portail). Stockez-la immédiatement dans votre gestionnaire de secrets — Optigo ne peut pas la retrouver après l'avoir générée.
+
+<Warning>
+  Une clé API donne un accès en lecture **et** en écriture à toutes les commandes de votre compte. Traitez-la comme un mot de passe : ne la commitez jamais dans un dépôt Git, ne l'incluez pas dans le code front-end, et ne la partagez pas par messagerie non chiffrée.
+</Warning>
+
+## Rotation
+
+Chaque génération de clé **invalide immédiatement la précédente**. Le serveur ne stocke qu'un seul hash actif par client.
+
+Pour faire tourner votre clé :
+
+1. Demandez une nouvelle clé à [admin@optigo.ma](mailto:admin@optigo.ma).
+2. Déployez la nouvelle clé dans votre infrastructure.
+3. Une fois la nouvelle clé en place, l'ancienne est automatiquement révoquée.
+
+Nous recommandons une rotation tous les 6 à 12 mois, ou immédiatement en cas de suspicion de fuite.
+
+## Échecs d'authentification
+
+Toutes les erreurs d'authentification renvoient le code HTTP **401** avec un message en français.
+
+| Cause | Code | Message |
+| --- | --- | --- |
+| En-tête `X-API-Key` absent ou vide | 401 | `Clé API manquante. Fournissez l'en-tête X-API-Key.` |
+| Clé inconnue (jamais émise) ou révoquée | 401 | `Clé API invalide.` |
+| Compte client ou utilisateur désactivé | 401 | `Le compte client lié à cette clé API est désactivé.` |
+
+<Note>
+  Les cas "clé inconnue" et "clé révoquée" renvoient **le même message** afin de ne pas divulguer si une clé a déjà existé. Ce comportement est intentionnel.
+</Note>
+
+## Vérifier votre clé
+
+Le moyen le plus rapide de valider une clé est de lister vos commandes :
+
+<CodeGroup>
+```bash cURL
+curl -i https://app.optigo.ma/api/public/orders?limit=1 \
+  -H "X-API-Key: $OPTIGO_API_KEY"
+```
+
+```javascript JavaScript
+const response = await fetch('https://app.optigo.ma/api/public/orders?limit=1', {
+  headers: { 'X-API-Key': process.env.OPTIGO_API_KEY },
+});
+console.log(response.status, await response.json());
+```
+
+```php PHP
+$ch = curl_init('https://app.optigo.ma/api/public/orders?limit=1');
+curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+curl_setopt($ch, CURLOPT_HTTPHEADER, [
+  'X-API-Key: ' . getenv('OPTIGO_API_KEY'),
+]);
+$body = curl_exec($ch);
+$status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+echo $status . PHP_EOL . $body;
+curl_close($ch);
+```
+</CodeGroup>
+
+Une réponse `200 OK` confirme que la clé est active.

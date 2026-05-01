@@ -1,0 +1,87 @@
+---
+title: "Introduction"
+description: "L'API publique d'Optigo permet aux marchands d'automatiser la création et le suivi de leurs livraisons COD au Maroc."
+---
+
+## Bienvenue sur l'API Optigo
+
+Optigo est une plateforme de gestion de livraison conçue pour le e-commerce marocain — paiement à la livraison, retours, réconciliation financière, et coordination livreurs. L'**API publique** vous permet d'intégrer votre boutique directement à Optigo : créer des commandes par programmation, lire leur statut, et recevoir des webhooks lorsque le statut change.
+
+Cette documentation s'adresse aux développeurs qui intègrent une boutique en ligne (Shopify, WooCommerce, custom) avec Optigo. Aucune connaissance préalable de la plateforme n'est requise.
+
+## Ce que vous pouvez faire
+
+<CardGroup cols={2}>
+  <Card title="Créer des commandes" icon="plus" href="/api-reference/orders/create">
+    Pousser des commandes COD ou prépayées vers Optigo depuis votre back-office.
+  </Card>
+  <Card title="Lister vos commandes" icon="list" href="/api-reference/orders/list">
+    Récupérer la liste de vos commandes avec filtres par statut et période.
+  </Card>
+  <Card title="Suivre par tracking_id" icon="magnifying-glass" href="/api-reference/orders/get-by-tracking">
+    Lire le détail complet d'une commande, y compris l'historique des statuts.
+  </Card>
+  <Card title="Recevoir des webhooks" icon="bell" href="/webhooks">
+    Être notifié à chaque changement de statut, sans polling.
+  </Card>
+</CardGroup>
+
+## Prérequis
+
+Avant de commencer, vous avez besoin de :
+
+1. **Un compte client Optigo actif.** Si vous n'en avez pas encore, contactez [admin@optigo.ma](mailto:admin@optigo.ma) pour ouvrir un compte.
+2. **Une clé API.** Les clés API sont générées par l'équipe Optigo à votre demande. Voir [Authentification](/authentication).
+3. **Un endpoint webhook public** (optionnel) si vous souhaitez recevoir des notifications de changement de statut. Voir [Webhooks](/webhooks).
+
+## URL de base
+
+Tous les appels passent par le préfixe `/api/public/` sur votre instance Optigo.
+
+```
+https://app.optigo.ma/api/public
+```
+
+<Note>
+  L'URL exacte dépend du domaine attribué à votre instance. Confirmez-la avec votre contact Optigo.
+</Note>
+
+## Vue d'ensemble de l'API
+
+L'API publique expose **3 endpoints** sur les commandes :
+
+| Méthode | Chemin | Description |
+| --- | --- | --- |
+| `POST` | `/api/public/orders` | [Créer une nouvelle commande](/api-reference/orders/create) |
+| `GET`  | `/api/public/orders` | [Lister vos commandes](/api-reference/orders/list) |
+| `GET`  | `/api/public/orders/{tracking_id}` | [Récupérer une commande par tracking_id](/api-reference/orders/get-by-tracking) |
+
+Tous les autres canaux (configuration des webhooks, génération de clé API, gestion des fees) restent administrés par l'équipe Optigo via le portail interne.
+
+## Conventions
+
+- **Format** : JSON pour les requêtes et les réponses. Encodage `UTF-8`. Les caractères français sont supportés.
+- **Dates** : ISO 8601 (`2026-05-01T14:30:00.000Z`). Toutes les dates sont en UTC.
+- **Montants** : nombres décimaux en MAD (dirhams marocains). Pas de format string.
+- **Téléphones** : 10 chiffres avec préfixe `0` (ex. `0612345678`). Pas d'indicatif `+212`.
+- **Langue des messages d'erreur** : français (langue de service du portail). Voir [Erreurs](/errors).
+
+## Étapes suivantes
+
+<Steps>
+  <Step title="Authentification">
+    Apprenez à utiliser l'en-tête `X-API-Key` et à gérer la rotation de votre clé.
+    [→ Authentification](/authentication)
+  </Step>
+  <Step title="Limites de débit">
+    Comprenez les quotas (100 req/min) et les en-têtes `X-RateLimit-*`.
+    [→ Limites de débit](/rate-limits)
+  </Step>
+  <Step title="Erreurs">
+    Consultez le format des réponses d'erreur et la table des codes HTTP.
+    [→ Erreurs](/errors)
+  </Step>
+  <Step title="Premier appel">
+    Créez votre première commande via [POST /api/public/orders](/api-reference/orders/create).
+  </Step>
+</Steps>
