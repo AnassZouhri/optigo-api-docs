@@ -77,6 +77,9 @@ Liste non exhaustive des messages d'erreur les plus fréquents lors de l'intégr
 | `Ville inconnue: '<name>'. Vérifiez l'orthographe ou contactez le support.` | Le `city` fourni ne correspond à aucune ville Optigo (comparaison insensible à la casse, espaces ignorés). |
 | `La ville sélectionnée est désactivée` | La ville existe mais n'est plus desservie. |
 | `Stock insuffisant pour N article(s)` | Au moins une ligne `items[]` n'a pas assez de stock disponible. La réponse 400 inclut un détail des `shortfalls` indiquant pour chaque produit la quantité demandée et la quantité disponible. Concerne uniquement les comptes `hasStock = true`. |
+| `Idempotency-Key trop long (max 128 caractères).` | L'en-tête `Idempotency-Key` excède 128 caractères. Utilisez un UUID v4 (36 chars) ou toute clé courte. Voir [Créer une commande](/api-reference/orders/create). |
+| `L'URL doit utiliser HTTPS (http:// est interdit).` | (Configuration webhook) URL non-HTTPS rejetée. |
+| `L'URL pointe vers une adresse interne ou réservée et est interdite.` | (Configuration webhook) Hostname loopback / privé / link-local / cloud metadata rejeté. Voir [Webhooks](/webhooks). |
 
 ### `401 Unauthorized`
 

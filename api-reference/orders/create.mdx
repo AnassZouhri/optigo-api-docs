@@ -13,6 +13,22 @@ L'appel valide les données, déduit la zone et le livreur depuis la ville fourn
 
 En-tête `X-API-Key` requis. Voir [Authentification](/authentication).
 
+## En-têtes optionnels
+
+| En-tête | Description |
+| --- | --- |
+| `Idempotency-Key` | Clé arbitraire (1-128 caractères) que vous générez côté client — typiquement un UUID v4. Réessayer la même requête avec la même clé renverra la **réponse mise en cache** sans recréer la commande. Le cache est conservé pendant **24 heures** par couple `(votre compte, clé)`. La réponse rejouée inclut l'en-tête `Idempotency-Replay: true`. |
+
+<Note>
+  L'`Idempotency-Key` est **fortement recommandée** dès lors que votre code peut retenter en cas d'erreur réseau ou de timeout. Sans elle, un retry après une réponse incertaine (`504 Gateway Timeout`, par exemple) crée une commande dupliquée — la clé évite ce piège.
+
+  Bonnes pratiques :
+
+  - Générez une nouvelle clé pour chaque commande logique (un UUID v4 convient).
+  - Réutilisez exactement la même clé pour tous les retries d'une même commande, jamais entre deux commandes différentes.
+  - Les **erreurs ne sont pas mises en cache** — un 400 ou 500 reste retentable. Seules les réponses 2xx sont rejouées.
+</Note>
+
 ## Corps de la requête
 
 `Content-Type: application/json`.

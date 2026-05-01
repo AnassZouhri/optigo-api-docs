@@ -1,14 +1,14 @@
 ---
 title: "Limites de débit"
-description: "L'API publique applique une limite de 100 requêtes par minute par compte client, en fenêtre glissante."
+description: "L'API publique applique une limite de 100 requêtes par minute par compte client."
 ---
 
 ## Quota
 
-Chaque compte client est limité à **100 requêtes par 60 secondes**, en fenêtre glissante (`sliding window`).
+Chaque compte client est limité à **100 requêtes par minute civile**, en fenêtre fixe.
 
 - Le compteur est **par client**, pas par clé ou par IP.
-- La fenêtre glisse en continu : à tout instant, le serveur regarde combien de requêtes vous avez envoyées dans les 60 dernières secondes.
+- La fenêtre est **fixe** : elle s'aligne sur la frontière de la minute (00, 01, …, 59 secondes UTC). Toutes les requêtes émises pendant la même minute s'additionnent ; le compteur retombe à 0 au début de la minute suivante.
 - La limite s'applique **après** la validation de la clé API. Les requêtes non authentifiées ne consomment pas votre quota.
 
 ## En-têtes de réponse
@@ -113,8 +113,6 @@ curl_close($ch);
 
 ## Persistance
 
-<Warning>
-  Les compteurs de débit sont stockés **en mémoire dans le processus**. Un redémarrage du serveur Optigo réinitialise tous les compteurs à zéro. C'est le comportement attendu — aucun engagement de durabilité n'est offert sur cet état.
-</Warning>
+Les compteurs sont désormais **persistés en base de données**. Un redémarrage du serveur Optigo ne remet pas votre compteur à zéro — il reprend là où il s'était arrêté pour la minute courante. Au début de la minute suivante, le compteur repart de 0 comme prévu.
 
-En pratique cela signifie que si Optigo redémarre pendant que vous étiez à 95/100, vous repartez immédiatement à 0/100. Vous n'avez rien à faire — votre compteur ne sera jamais artificiellement gonflé après un redéploiement.
+Cela ne change rien à votre intégration : continuez à lire `X-RateLimit-Remaining` et `Retry-After` pour piloter votre rythme. Le seul effet visible est que vous ne bénéficiez plus d'une remise à zéro accidentelle pendant une fenêtre déjà entamée — comportement attendu pour un quota équitable.

@@ -14,19 +14,29 @@ Les livraisons sont signées par HMAC-SHA256, retentées 4 fois sur échec, et t
 <Note>
   La configuration webhook est administrée par l'équipe Optigo — il n'existe pas d'endpoint en libre-service sous `/api/public/`. Pour activer un webhook, contactez [admin@optigo.ma](mailto:admin@optigo.ma) avec :
 
-  - L'URL HTTPS (de préférence) où vous souhaitez recevoir les événements.
+  - **Une URL HTTPS** où vous souhaitez recevoir les événements (HTTP est rejeté).
   - **Un secret partagé** de 16 à 256 caractères que vous générez de votre côté. Ce secret sert à signer chaque payload — gardez-le confidentiel.
   - La liste des types d'événements à activer (voir ci-dessous).
 </Note>
 
 <Warning>
-  Le secret est **obligatoire** et est stocké tel que vous le fournissez (pas de génération automatique côté Optigo). Choisissez une chaîne aléatoire de 32 octets minimum, idéalement générée par votre système de gestion de secrets.
+  Le secret est **obligatoire** et est stocké chiffré au repos (AES-256-GCM) côté Optigo. Choisissez une chaîne aléatoire de 32 octets minimum, idéalement générée par votre système de gestion de secrets.
 
   Exemple de génération sûre :
 
   ```bash
   openssl rand -hex 32
   ```
+</Warning>
+
+<Warning>
+  L'URL doit utiliser **HTTPS** et pointer vers une adresse publique. Sont rejetés à l'enregistrement :
+
+  - schémas autres que `https://` (HTTP, WS, file…)
+  - hostnames `localhost`, IPs de loopback (`127.0.0.0/8`, `::1`)
+  - plages privées (`10.x`, `172.16-31.x`, `192.168.x`, ULA `fc00::/7`)
+  - link-local (`169.254.x`, `fe80::/10`) — y compris l'adresse de métadonnées AWS `169.254.169.254`
+  - CGNAT (`100.64.0.0/10`), multicast, réservé
 </Warning>
 
 Une seule configuration webhook par client est autorisée. Re-soumettre une configuration met à jour la précédente (URL, secret, événements, état actif/inactif).
@@ -47,6 +57,7 @@ Chaque livraison est un `POST` avec `Content-Type: application/json` et un corps
 ```json
 {
   "event": "order.status.changed",
+  "event_id": "f47ac10b-58cc-4372-a567-0e02b2c3d479",
   "timestamp": "2026-05-01T14:32:00.123Z",
   "data": {
     "order_id": 4287,
@@ -60,6 +71,7 @@ Chaque livraison est un `POST` avec `Content-Type: application/json` et un corps
 | Champ | Type | Description |
 | --- | --- | --- |
 | `event` | `string` | Le nom de l'événement (`order.status.changed` ou `order.return_status.changed`). |
+| `event_id` | `string` (UUID v4) | Identifiant unique de l'événement. **Identique sur toutes les tentatives de retry** d'un même événement — utilisez-le comme clé d'idempotence côté récepteur. |
 | `timestamp` | `string` (ISO 8601, UTC) | Date/heure côté Optigo au moment où l'événement a été émis. |
 | `data.order_id` | `number` | Identifiant interne de la commande. |
 | `data.tracking_id` | `string` | Tracking_id public de la commande. |
@@ -167,7 +179,9 @@ Si votre endpoint répond autre chose qu'un statut HTTP **2xx**, ou si la requê
 Soit **4 tentatives au total**. Au-delà, l'événement est considéré comme perdu et n'est pas remis en file d'attente.
 
 <Note>
-  La file de retry est en mémoire — un redémarrage du serveur Optigo entre la 2ème et la 4ème tentative peut perdre l'événement. Pour les intégrations critiques, prévoyez une réconciliation périodique en interrogeant `GET /api/public/orders` plutôt que de dépendre uniquement des webhooks.
+  La file de retry est en mémoire pendant l'exécution. Un *reaper* exécuté toutes les 5 minutes récupère les événements abandonnés par un redémarrage en cours de retry — tant que l'événement a moins de 24 heures, il sera ré-essayé jusqu'à ses 4 tentatives. Au-delà de 24h, il est considéré comme perdu.
+
+  Pour les intégrations critiques, gardez une réconciliation périodique via `GET /api/public/orders` en complément des webhooks.
 </Note>
 
 ## Sémantique fire-and-forget
@@ -181,10 +195,20 @@ L'envoi du webhook est découplé de l'opération métier qui le déclenche : si
     Validez la signature et acquittez (`HTTP 200`) immédiatement. Si le traitement métier prend du temps, mettez l'événement en file (Redis, SQS, base) et traitez-le hors du handler HTTP. Vous avez 10 secondes maximum.
   </Step>
   <Step title="Idempotence">
-    Concevez votre handler pour qu'un même événement reçu deux fois produise le même résultat. Optigo peut retenter — votre logique métier doit tolérer les doublons. Le couple `(event, data.order_id, data.new_status, timestamp)` constitue une clé d'idempotence pratique.
+    Concevez votre handler pour qu'un même événement reçu deux fois produise le même résultat. Optigo peut retenter — votre logique métier doit tolérer les doublons.
+
+    **Utilisez `event_id`** comme clé d'idempotence : c'est un UUID stable sur toutes les tentatives de retry d'un même événement. Stockez les `event_id` déjà traités (Redis avec TTL 7 jours, table dédiée, etc.) et ignorez les doublons :
+
+    ```javascript
+    if (await alreadyProcessed(payload.event_id)) {
+      return res.status(200).send('ok'); // déjà traité
+    }
+    await markProcessed(payload.event_id);
+    // ... traitement métier
+    ```
   </Step>
-  <Step title="HTTPS de préférence">
-    HTTPS est fortement recommandé. HTTP est techniquement accepté mais expose la signature et le payload aux interceptions sur le réseau.
+  <Step title="HTTPS obligatoire">
+    Optigo refuse à l'enregistrement toute URL non-HTTPS ou pointant vers une adresse privée/réservée. Configurez un certificat valide (Let's Encrypt convient parfaitement).
   </Step>
   <Step title="Roder la rotation du secret">
     En cas de fuite suspectée, contactez [admin@optigo.ma](mailto:admin@optigo.ma) avec le nouveau secret. Il sera remplacé immédiatement et toutes les livraisons suivantes utiliseront le nouveau.
