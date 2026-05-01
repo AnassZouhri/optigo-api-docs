@@ -74,7 +74,7 @@ Liste non exhaustive des messages d'erreur les plus fréquents lors de l'intégr
 | `Le téléphone doit être au format 0XXXXXXXXX (10 chiffres)` | `recipientPhone` ne respecte pas la regex `^0\d{9}$` (10 chiffres, préfixe `0`). |
 | `L'adresse du destinataire doit contenir entre 5 et 500 caractères` | `recipientAddress` trop court ou trop long. |
 | `Au moins un article est requis` / `Maximum 20 articles par commande` | Tableau `items` vide ou de plus de 20 entrées. |
-| `Ville introuvable (id=N)` | `cityId` ne correspond à aucune ville Optigo. |
+| `Ville inconnue: '<name>'. Vérifiez l'orthographe ou contactez le support.` | Le `city` fourni ne correspond à aucune ville Optigo (comparaison insensible à la casse, espaces ignorés). |
 | `La ville sélectionnée est désactivée` | La ville existe mais n'est plus desservie. |
 | `Stock insuffisant pour N article(s)` | Au moins une ligne `items[]` n'a pas assez de stock disponible. La réponse 400 inclut un détail des `shortfalls` indiquant pour chaque produit la quantité demandée et la quantité disponible. Concerne uniquement les comptes `hasStock = true`. |
 

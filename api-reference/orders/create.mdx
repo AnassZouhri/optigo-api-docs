@@ -22,7 +22,7 @@ En-tête `X-API-Key` requis. Voir [Authentification](/authentication).
 | `recipientName` | `string` (2-120) | ✅ | Nom complet du destinataire. |
 | `recipientPhone` | `string` | ✅ | Téléphone marocain au format `0XXXXXXXXX` (10 chiffres, préfixe `0`). |
 | `recipientAddress` | `string` (5-500) | ✅ | Adresse complète de livraison. |
-| `cityId` | `integer` ≥ 1 | ✅ | Identifiant de la ville de destination. La zone et le livreur par défaut sont déduits côté serveur. |
+| `city` | `string` (1-200) | ✅ | Nom exact de la ville de destination. Insensible à la casse et aux espaces autour (`"casablanca"`, `"Casablanca"`, `" Casablanca "` sont équivalents). La zone et le livreur par défaut sont déduits côté serveur. Si la ville est inconnue, la requête est rejetée en `400`. |
 | `items` | `CreateOrderItemDto[]` (1-20) | ✅ | Lignes de produit. Voir le tableau ci-dessous. |
 | `trackingId` | `string` (3-60) | ❌ | Tracking_id fourni par vous. Doit être globalement unique. Caractères acceptés : `A-Z`, `a-z`, `0-9`, `.`, `-`, `_`. Si omis, Optigo génère un tracking_id préfixé `DLV-`. |
 | `natureProduit` | `string` (1-500) | ❌ | Description libre de la marchandise. Utile pour les comptes sans gestion de stock. |
@@ -55,7 +55,7 @@ curl -X POST https://app.optigo.ma/api/public/orders \
     "recipientName": "Fatima Zahra",
     "recipientPhone": "0644556677",
     "recipientAddress": "23 Avenue Mohammed V, Quartier Hassan, Rabat",
-    "cityId": 1,
+    "city": "Casablanca",
     "codAmount": 250.00,
     "isPrepaid": false,
     "clientNote": "Appeler avant livraison",
@@ -77,7 +77,7 @@ const response = await fetch('https://app.optigo.ma/api/public/orders', {
     recipientName: 'Fatima Zahra',
     recipientPhone: '0644556677',
     recipientAddress: '23 Avenue Mohammed V, Quartier Hassan, Rabat',
-    cityId: 1,
+    city: 'Casablanca',
     codAmount: 250.0,
     isPrepaid: false,
     clientNote: 'Appeler avant livraison',
@@ -102,7 +102,7 @@ $payload = [
     'recipientName'    => 'Fatima Zahra',
     'recipientPhone'   => '0644556677',
     'recipientAddress' => '23 Avenue Mohammed V, Quartier Hassan, Rabat',
-    'cityId'           => 1,
+    'city'             => 'Casablanca',
     'codAmount'        => 250.00,
     'isPrepaid'        => false,
     'clientNote'       => 'Appeler avant livraison',
@@ -243,14 +243,14 @@ echo $order['trackingId'];
 
 | Code | Cause |
 | --- | --- |
-| `400` | Validation échouée (téléphone hors format, adresse trop courte, ville inconnue, ville désactivée, stock insuffisant pour `hasStock = true`, `productId` manquant ou non rattaché à votre compte, `customerId` fourni qui ne correspond pas au vôtre). Voir [Erreurs](/errors). |
+| `400` | Validation échouée (téléphone hors format, adresse trop courte, **ville inconnue** — réponse type : `"Ville inconnue: 'Atlantis'. Vérifiez l'orthographe ou contactez le support."`, ville désactivée, stock insuffisant pour `hasStock = true`, `productId` manquant ou non rattaché à votre compte, `customerId` fourni qui ne correspond pas au vôtre). Voir [Erreurs](/errors). |
 | `401` | Clé API manquante / invalide / révoquée. |
 | `409` | Le `trackingId` que vous avez fourni est déjà utilisé. Solution : omettez le champ et laissez Optigo générer un tracking_id unique. |
 | `429` | Quota dépassé. Voir [Limites de débit](/rate-limits). |
 
 ## Notes
 
-- **Pas de chargement zone/livreur côté client.** La zone et le livreur par défaut sont résolus à partir de `cityId`. Vous ne pouvez pas forcer un livreur particulier via l'API publique.
+- **Pas de chargement zone/livreur côté client.** La zone et le livreur par défaut sont résolus à partir du `city` que vous fournissez. Vous ne pouvez pas forcer un livreur particulier via l'API publique.
 - **Statut initial.** La commande est créée en `Nouveau` (catégorie `PENDING`). Pour les comptes `hasStock = true` avec stock disponible, certaines transitions automatiques peuvent suivre — consultez la fiche de la commande via `GET /api/public/orders/{tracking_id}` pour voir l'état réel après création.
 - **Webhooks.** Si vous avez configuré un webhook, l'événement `order.status.changed` est émis pour la transition initiale `null → Nouveau`. Voir [Webhooks](/webhooks).
 - **`scheduledDate` ne déclenche rien à la création.** Le champ est purement informatif jusqu'à ce que la commande passe en statut « Reporté » via le portail.
