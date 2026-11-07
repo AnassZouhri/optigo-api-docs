@@ -1,6 +1,6 @@
 ---
 title: "Lister les commandes"
-description: "Récupère la liste paginée des commandes du compte client lié à votre clé API, avec filtres optionnels par statut et période."
+description: "Récupère les commandes du compte client lié à votre clé API : liste paginée, lecture groupée par tracking_id, ou uniquement ce qui a changé depuis votre dernière lecture."
 ---
 
 ```http
@@ -8,6 +8,8 @@ GET /api/public/orders
 ```
 
 Retourne vos commandes triées par `createdAt` décroissant. La pagination utilise `limit` + `offset`. Le scope client est appliqué côté serveur — vous ne pouvez voir que vos propres commandes.
+
+Pour suivre l'état de vos colis, utilisez la [lecture groupée](#lecture-groupée) (`trackingIds` ou `updatedSince`) plutôt qu'un appel par colis.
 
 ## Authentification
 
@@ -22,6 +24,9 @@ En-tête `X-API-Key` requis. Voir [Authentification](/authentication).
 | `createdTo` | `string` (ISO 8601) | ❌ | Borne supérieure (inclusive) sur `createdAt`. |
 | `limit` | `integer` (1-200) | ❌ | Nombre maximum de commandes par page. Défaut `50`. |
 | `offset` | `integer` ≥ 0 | ❌ | Décalage pour la pagination. Défaut `0`. |
+| `trackingIds` | `string` | ❌ | Lecture groupée : jusqu'à **200** tracking_ids séparés par des virgules. Les tracking_ids inconnus ou d'un autre compte sont simplement absents de la réponse. Sans `limit`, tous les colis demandés tiennent dans une page. |
+| `updatedSince` | `string` (ISO 8601) | ❌ | Uniquement les commandes modifiées à partir de cette date (`updatedAt ≥ updatedSince`), de la plus ancienne modification à la plus récente. La réponse contient `nextCursor`. |
+| `cursor` | `string` | ❌ | Le `nextCursor` renvoyé par la lecture précédente : reprend juste après la dernière commande lue. Prioritaire sur `updatedSince`. N'utilisez pas `offset` avec `cursor`. |
 
 <Note>
   Le paramètre `customerId` est **volontairement absent** de cet endpoint. Le compte est fixé par votre clé API ; toute tentative de filtrer par un autre `customerId` est ignorée silencieusement (et le scope serveur garantit que la réponse ne sortira jamais de votre périmètre).
@@ -94,10 +99,11 @@ printf("%d commandes sur %d total\n", count($page['data']), $page['total']);
 | `total` | `number` | Nombre total de commandes correspondant aux filtres (toutes pages confondues). |
 | `limit` | `number` | Le `limit` effectivement appliqué (utile si vous n'avez rien fourni — Optigo a alors utilisé `50`). |
 | `offset` | `number` | Le `offset` effectivement appliqué. |
+| `nextCursor` | `string` | Présent uniquement avec `updatedSince` ou `cursor`. À conserver et renvoyer tel quel en `?cursor=` à la lecture suivante. Une page vide renvoie le même curseur. |
 
 ### Schéma `OrderListItem`
 
-Chaque entrée de `data[]` contient les champs suivants. Comparée à la réponse de [`POST /api/public/orders`](/api-reference/orders/create) ou [`GET /api/public/orders/{tracking_id}`](/api-reference/orders/get-by-tracking), cette vue **omet** `statusHistory`, `linkedBL`, `linkedBS`, `linkedCustomerInvoice`, et `linkedLivreurInvoice` — utilisez l'endpoint de détail si vous en avez besoin.
+Chaque entrée de `data[]` contient les champs suivants. Comparée à la réponse de [`POST /api/public/orders`](/api-reference/orders/create) ou [`GET /api/public/orders/{tracking_id}`](/api-reference/orders/get-by-tracking), cette vue **omet** `statusHistory`, `linkedBS`, `linkedCustomerInvoice`, et `linkedLivreurInvoice` — utilisez l'endpoint de détail si vous en avez besoin.
 
 | Champ | Type | Description |
 | --- | --- | --- |
@@ -120,6 +126,8 @@ Chaque entrée de `data[]` contient les champs suivants. Comparée à la répons
 | `deliveryStatus` | `{ id, name, category }` | Statut de livraison courant. |
 | `returnStatus` | `{ id, name } \| null` | Statut retour si la commande est dans le flux retour. |
 | `livreur` | `{ id, code } \| null` | Livreur assigné. |
+| `externalCarrierBillCode` | `string \| null` | Numéro de suivi du transporteur partenaire (Speedaf) quand le colis lui est confié. |
+| `linkedBL` | `{ id, noteNumber } \| null` | Bon de livraison auquel la commande est rattachée. |
 | `livreurFeeSnapshot` / `clientFeeSnapshot` | `number \| null` | Tarifs figés à la création. |
 | `historyCount` | `number` | Nombre d'entrées dans l'historique. |
 | `createdAt` / `updatedAt` | `string` (ISO 8601) | Horodatages serveur. |
@@ -158,6 +166,8 @@ Chaque entrée de `data[]` contient les champs suivants. Comparée à la répons
       },
       "returnStatus": null,
       "livreur": { "id": 5, "code": "RBT" },
+      "externalCarrierBillCode": null,
+      "linkedBL": null,
       "livreurFeeSnapshot": 18,
       "clientFeeSnapshot": 25,
       "historyCount": 1,
@@ -175,7 +185,7 @@ Chaque entrée de `data[]` contient les champs suivants. Comparée à la répons
 
 | Code | Cause |
 | --- | --- |
-| `400` | Paramètres invalides (date qui n'est pas en ISO 8601, `limit` hors plage, `offset` négatif). Voir [Erreurs](/errors). |
+| `400` | Paramètres invalides (date qui n'est pas en ISO 8601, `limit` hors plage, `offset` négatif, plus de 200 `trackingIds`, `cursor` illisible). Voir [Erreurs](/errors). |
 | `401` | Clé API manquante / invalide / révoquée. |
 | `429` | Quota dépassé. Voir [Limites de débit](/rate-limits). |
 
@@ -201,5 +211,46 @@ async function* listAllOrders(filters) {
 ```
 
 <Note>
-  Lors d'une pagination longue, surveillez les en-têtes `X-RateLimit-*`. Avec `limit = 200`, 100 pages représentent 100 requêtes — soit votre quota d'une minute. Espacez les requêtes pour éviter un 429 en milieu de pagination.
+  Lors d'une pagination longue, surveillez les en-têtes `X-RateLimit-*`. Les lectures ont leur propre quota de 300 requêtes par minute, séparé de la création de commandes. Voir [Limites de débit](/rate-limits).
 </Note>
+
+## Lecture groupée
+
+Deux façons de suivre vos colis sans appeler `GET /api/public/orders/{tracking_id}` une fois par colis.
+
+### Par tracking_id
+
+```http
+GET /api/public/orders?trackingIds=AZ2681400,AZ2681257,COVE5072
+```
+
+Jusqu'à 200 colis par appel, avec les mêmes champs que la liste (dont `deliveryStatus`, `scheduledDate`, `externalCarrierBillCode` et `linkedBL`).
+
+### Ce qui a changé depuis votre dernière lecture
+
+```http
+GET /api/public/orders?updatedSince=2026-11-06T00:00:00Z&limit=200
+```
+
+Les commandes arrivent de la plus ancienne modification à la plus récente. Toute modification compte (statut, date de report, adresse…). La réponse contient `nextCursor` : renvoyez-le en `?cursor=` pour la page suivante, puis conservez le dernier reçu pour la prochaine synchronisation. Une commande modifiée pendant que vous paginez réapparaît plus loin, elle n'est jamais sautée.
+
+```javascript
+// Synchronisation incrémentale : à lancer périodiquement.
+async function syncChanges(savedCursor) {
+  let cursor = savedCursor;
+  for (;;) {
+    const params = cursor
+      ? new URLSearchParams({ cursor, limit: '200' })
+      : new URLSearchParams({ updatedSince: new Date(Date.now() - 86400000).toISOString(), limit: '200' });
+    const res = await fetch(`https://app.optigo.ma/api/public/orders?${params}`, {
+      headers: { 'X-API-Key': process.env.OPTIGO_API_KEY },
+    });
+    const { data, nextCursor } = await res.json();
+    for (const order of data) {
+      // Mettre à jour votre copie : order.trackingId → order.deliveryStatus.name, …
+    }
+    cursor = nextCursor;
+    if (data.length < 200) return cursor; // à sauvegarder pour la prochaine fois
+  }
+}
+```

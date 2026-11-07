@@ -1,13 +1,20 @@
 ---
 title: "Limites de débit"
-description: "L'API publique applique une limite de 100 requêtes par minute par compte client."
+description: "L'API publique applique deux quotas par compte client : 300 lectures et 100 écritures par minute."
 ---
 
 ## Quota
 
-Chaque compte client est limité à **100 requêtes par minute civile**, en fenêtre fixe.
+Chaque compte client dispose de **deux quotas séparés**, en fenêtre fixe d'une minute civile :
 
-- Le compteur est **par client**, pas par clé ou par IP.
+| Quota | Requêtes concernées | Limite |
+| --- | --- | --- |
+| Lectures | `GET` (liste, lecture groupée, détail, étiquette) | **300 / minute** |
+| Écritures | `POST` (création de commande) | **100 / minute** |
+
+Les deux compteurs sont indépendants : une synchronisation de statuts qui épuise le quota de lectures **ne bloque jamais** la création de commandes.
+
+- Les compteurs sont **par client**, pas par clé ou par IP.
 - La fenêtre est **fixe** : elle s'aligne sur la frontière de la minute (00, 01, …, 59 secondes UTC). Toutes les requêtes émises pendant la même minute s'additionnent ; le compteur retombe à 0 au début de la minute suivante.
 - La limite s'applique **après** la validation de la clé API. Les requêtes non authentifiées ne consomment pas votre quota.
 
@@ -17,7 +24,7 @@ Chaque réponse authentifiée inclut trois en-têtes vous permettant de monitore
 
 | En-tête | Description |
 | --- | --- |
-| `X-RateLimit-Limit` | Le quota total — toujours `100` pour l'API publique. |
+| `X-RateLimit-Limit` | Le quota du compteur concerné par la requête : `300` pour une lecture, `100` pour une écriture. |
 | `X-RateLimit-Remaining` | Le nombre de requêtes restantes dans la fenêtre actuelle. |
 | `X-RateLimit-Reset` | Timestamp Unix (en secondes) auquel la fenêtre se réinitialisera complètement. |
 
@@ -25,8 +32,8 @@ Exemple :
 
 ```http
 HTTP/1.1 200 OK
-X-RateLimit-Limit: 100
-X-RateLimit-Remaining: 87
+X-RateLimit-Limit: 300
+X-RateLimit-Remaining: 287
 X-RateLimit-Reset: 1735689600
 Content-Type: application/json
 ```
@@ -40,7 +47,7 @@ Si vous dépassez la limite, l'API renvoie **`429 Too Many Requests`** avec :
   ```json
   {
     "statusCode": 429,
-    "message": "Limite de 100 requêtes par minute atteinte. Réessayez plus tard.",
+    "message": "Limite de 300 requêtes par minute atteinte. Réessayez plus tard.",
     "error": "Too Many Requests"
   }
   ```
@@ -50,7 +57,7 @@ Si vous dépassez la limite, l'API renvoie **`429 Too Many Requests`** avec :
   ```http
   HTTP/1.1 429 Too Many Requests
   Retry-After: 23
-  X-RateLimit-Limit: 100
+  X-RateLimit-Limit: 300
   X-RateLimit-Remaining: 0
   X-RateLimit-Reset: 1735689623
   ```
@@ -64,11 +71,11 @@ Si vous dépassez la limite, l'API renvoie **`429 Too Many Requests`** avec :
   <Step title="Respecter `Retry-After`">
     Sur un 429, attendez exactement la durée indiquée avant de retenter. Pas d'exponential backoff — la valeur est précise.
   </Step>
-  <Step title="Lisser vos pics">
-    Pour des imports en masse, espacez vos appels (1 toutes les 700 ms reste sous le seuil avec une marge confortable). Évitez les rafales de 100 requêtes en parallèle.
+  <Step title="Lire en groupe, pas une commande à la fois">
+    Pour suivre l'état de vos colis, utilisez la [lecture groupée](/api-reference/orders/list#lecture-group%C3%A9e) : `trackingIds` (jusqu'à 200 colis par appel) ou `updatedSince` (uniquement ce qui a changé). Un appel par colis épuise vite le quota.
   </Step>
-  <Step title="Paralléliser modérément">
-    100 req/min permet ~1.6 req/s. Une concurrence de 2 à 4 requêtes simultanées est raisonnable pour des appels qui durent 200-300 ms.
+  <Step title="Lisser vos pics">
+    Pour des imports en masse, espacez vos créations (1 toutes les 700 ms reste sous le seuil de 100/min avec une marge confortable). Évitez les rafales de 100 requêtes en parallèle.
   </Step>
 </Steps>
 

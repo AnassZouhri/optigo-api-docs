@@ -7,7 +7,7 @@ description: "Recevez une notification HTTP signée à chaque changement de stat
 
 Optigo peut notifier votre serveur à chaque transition de statut d'une commande, sans que vous ayez à interroger l'API par polling. Une seule configuration webhook par compte client est supportée — elle reçoit tous les événements activés.
 
-Les livraisons sont signées par HMAC-SHA256, retentées 4 fois sur échec, et tirées en *fire-and-forget* : un échec de livraison n'annule jamais l'opération métier qui l'a déclenchée.
+Les livraisons sont signées par HMAC-SHA256, retentées pendant environ 2 jours sur échec, et tirées en *fire-and-forget* : un échec de livraison n'annule jamais l'opération métier qui l'a déclenchée.
 
 ## Configurer un webhook
 
@@ -45,7 +45,7 @@ Une seule configuration webhook par client est autorisée. Re-soumettre une conf
 
 | Nom (envoyé dans le payload) | Identifiant interne | Quand il se déclenche |
 | --- | --- | --- |
-| `order.status.changed` | `order_status_changed` | À chaque transition du `deliveryStatus` d'une de vos commandes — création, expédition, tentative de livraison, livraison, échec, etc. |
+| `order.status.changed` | `order_status_changed` | À chaque transition du `deliveryStatus` d'une de vos commandes, quelle que soit son origine : ajout au bon de livraison (« En attente de ramassage » / « En préparation »), ramassage (« Ramassé »), expédition (« Expédié »), mise en distribution, tentatives, livraison, échec, etc. La création de la commande et la réinitialisation quotidienne automatique ne sont pas notifiées. |
 | `order.return_status.changed` | `return_status_changed` | À chaque transition du `returnStatus` après un échec de livraison — mise en transit retour, réception entrepôt, restock, etc. |
 
 L'identifiant interne (snake_case) est ce que vous indiquez à l'équipe Optigo lors de la configuration. Le nom envoyé dans le payload (dotted) est ce que vous parsez côté récepteur.
@@ -172,21 +172,28 @@ Si votre endpoint répond autre chose qu'un statut HTTP **2xx**, ou si la requê
 | Tentative | Délai après l'échec précédent |
 | --- | --- |
 | 1 (initiale) | — |
-| 2 | 1 seconde |
-| 3 | 5 secondes |
-| 4 | 25 secondes |
+| 2 | 1 minute |
+| 3 | 5 minutes |
+| 4 | 15 minutes |
+| 5 | 1 heure |
+| 6 | 3 heures |
+| 7 | 6 heures |
+| 8 | 12 heures |
+| 9 | 24 heures |
 
-Soit **4 tentatives au total**. Au-delà, l'événement est considéré comme perdu et n'est pas remis en file d'attente.
+Soit **9 tentatives sur environ 2 jours**. Le calendrier est enregistré en base : un redémarrage d'Optigo ne fait perdre aucune tentative. Au-delà de la 9ᵉ, l'événement est marqué en échec définitif.
 
 <Note>
-  La file de retry est en mémoire pendant l'exécution. Un *reaper* exécuté toutes les 5 minutes récupère les événements abandonnés par un redémarrage en cours de retry — tant que l'événement a moins de 24 heures, il sera ré-essayé jusqu'à ses 4 tentatives. Au-delà de 24h, il est considéré comme perdu.
+  Une nouvelle tentative peut arriver après un événement plus récent pour la même commande. Ordonnez les événements avec `timestamp` (l'instant réel du changement de statut) et ignorez un statut plus ancien que celui que vous avez déjà.
 
-  Pour les intégrations critiques, gardez une réconciliation périodique via `GET /api/public/orders` en complément des webhooks.
+  En mode **test**, les vrais changements de statut ne vous sont jamais envoyés ; ils apparaissent dans le journal des webhooks comme « Non envoyé (mode test) ». Pensez à passer en mode **live** pour les recevoir.
+
+  Pour rattraper une période d'indisponibilité de votre serveur, utilisez la [lecture groupée](/api-reference/orders/list#lecture-group%C3%A9e) (`updatedSince`).
 </Note>
 
 ## Sémantique fire-and-forget
 
-L'envoi du webhook est découplé de l'opération métier qui le déclenche : si Optigo n'arrive pas à joindre votre endpoint, **la commande n'est pas annulée pour autant**. Conséquence : si votre serveur tombe pendant 30 minutes, vous perdrez les événements de cette fenêtre. Combinez webhooks et lectures périodiques pour les intégrations qui demandent une garantie de cohérence.
+L'envoi du webhook est découplé de l'opération métier qui le déclenche : si Optigo n'arrive pas à joindre votre endpoint, **la commande n'est pas annulée pour autant**. Si votre serveur est indisponible, les événements sont retentés pendant environ 2 jours (voir ci-dessus). Pour les intégrations qui demandent une garantie de cohérence, complétez les webhooks par une lecture périodique `updatedSince`.
 
 ## Bonnes pratiques
 
