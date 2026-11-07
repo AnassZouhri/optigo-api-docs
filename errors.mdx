@@ -45,7 +45,7 @@ Quand la validation rejette plusieurs champs d'un coup, `message` devient un tab
 | `403` | `Forbidden` | Action non autorisée pour le rôle de la clé. **Pratiquement jamais rencontré sur l'API publique** — les vérifications d'isolation tenant renvoient désormais 404 au lieu de 403 (voir 404 ci-dessous). |
 | `404` | `Not Found` | Ressource introuvable, OU ressource appartenant à un autre marchand (les deux cas sont indiscernables — c'est intentionnel). |
 | `409` | `Conflict` | Collision sur un identifiant unique fourni — typiquement `tracking_id` lors de la création d'une commande. |
-| `429` | `Too Many Requests` | Limite de débit atteinte (100 req/min). Voir [Limites de débit](/rate-limits). |
+| `429` | `Too Many Requests` | Limite de débit atteinte (300 lectures ou 100 écritures par minute). Voir [Limites de débit](/rate-limits). |
 | `500` | `Internal Server Error` | Erreur côté Optigo. Réessayez avec un backoff exponentiel ; si elle persiste, contactez [admin@optigo.ma](mailto:admin@optigo.ma). |
 
 <Note>
