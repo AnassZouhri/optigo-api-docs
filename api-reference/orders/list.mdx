@@ -126,7 +126,7 @@ Chaque entrée de `data[]` contient les champs suivants. Comparée à la répons
 | `deliveryStatus` | `{ id, name, category }` | Statut de livraison courant. |
 | `returnStatus` | `{ id, name } \| null` | Statut retour si la commande est dans le flux retour. |
 | `livreur` | `{ id, code } \| null` | Livreur assigné. |
-| `externalCarrierBillCode` | `string \| null` | Numéro de suivi du transporteur partenaire (Speedaf) quand le colis lui est confié. |
+| `externalCarrierBillCode` | `string \| null` | Numéro de suivi du transporteur partenaire quand le colis lui est confié. |
 | `linkedBL` | `{ id, noteNumber } \| null` | Bon de livraison auquel la commande est rattachée. |
 | `livreurFeeSnapshot` / `clientFeeSnapshot` | `number \| null` | Tarifs figés à la création. |
 | `historyCount` | `number` | Nombre d'entrées dans l'historique. |
